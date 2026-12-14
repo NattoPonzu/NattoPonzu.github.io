@@ -8,36 +8,36 @@
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
   body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-  header { padding: 10px 16px; background: #1a1a1a; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; }
-  header h1 { font-size: 16px; margin: 0; }
-  .header-right { display: flex; align-items: center; gap: 8px; }
-  .license-link { color: #888; font-size: 11px; text-decoration: none; border-bottom: 1px dotted #666; }
+  header { padding: 10px 16px; background: #1a1a1a; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; gap: 8px; }
+  header h1 { font-size: 15px; margin: 0; white-space: nowrap; }
+  .header-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .license-link { color: #888; font-size: 11px; text-decoration: none; border-bottom: 1px dotted #666; margin-right: 4px; }
   .license-link:hover { color: #ccc; }
   .badge { background: #333; padding: 4px 10px; border-radius: 12px; font-size: 13px; font-weight: bold; color: var(--accent); }
   main { display: flex; flex: 1; overflow: hidden; }
   .camera-pane { flex: 1.3; position: relative; background: #000; display: flex; align-items: center; justify-content: center; }
   video { display: none; }
   canvas#outputCanvas { width: 100%; height: 100%; object-fit: contain; }
-  .status-banner { position: absolute; top: 12px; left: 12px; right: 12px; background: rgba(0,0,0,0.75); padding: 8px 14px; border-radius: 8px; font-size: 14px; text-align: center; pointer-events: none; }
+  .status-banner { position: absolute; top: 12px; left: 12px; right: 12px; background: rgba(0,0,0,0.78); padding: 8px 14px; border-radius: 8px; font-size: 14px; text-align: center; pointer-events: none; }
   .side-pane { flex: 1; background: var(--card); border-left: 1px solid #333; display: flex; flex-direction: column; overflow: hidden; }
   .tabs { display: flex; border-bottom: 1px solid #333; }
   .tab { flex: 1; padding: 10px; text-align: center; background: #181818; border: none; color: #aaa; font-weight: bold; cursor: pointer; }
   .tab.active { background: var(--card); color: var(--accent); border-bottom: 2px solid var(--accent); }
   .panel-content { flex: 1; overflow-y: auto; padding: 12px; }
   .vote-item { display: flex; align-items: center; justify-content: space-between; background: #262626; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 14px; }
-  .vote-item img { width: 48px; height: 64px; object-fit: cover; border-radius: 4px; border: 1px solid #444; margin-right: 10px; }
+  .vote-item img { width: 44px; height: 62px; object-fit: cover; border-radius: 4px; border: 1px solid #444; margin-right: 10px; background: #111; }
   .vote-info { flex: 1; }
-  .btn { padding: 6px 12px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 13px; }
+  .btn { padding: 6px 10px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 12px; }
   .btn-edit { background: #3b82f6; color: white; margin-right: 4px; }
   .btn-del { background: #ef4444; color: white; }
   .btn-primary { background: var(--accent); color: #000; padding: 10px 16px; width: 100%; font-size: 15px; }
-  .btn-sub { background: #444; color: white; padding: 10px 16px; }
+  .btn-sub { background: #444; color: white; padding: 6px 10px; }
   .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: none; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
   .modal { background: #222; border-radius: 12px; max-width: 720px; width: 100%; padding: 20px; border: 1px solid #444; display: flex; gap: 20px; }
   .modal-img-box { flex: 1.1; text-align: center; }
-  .modal-img-box img { max-width: 100%; max-height: 400px; border: 2px solid #555; border-radius: 6px; }
+  .modal-img-box img { max-width: 100%; max-height: 400px; border: 2px solid #555; border-radius: 6px; background: #111; }
   .modal-form { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
-  .error-msg { background: rgba(255, 82, 82, 0.2); border: 1px solid var(--warn); color: #ff8a80; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; }
+  .error-msg { background: rgba(255, 82, 82, 0.2); border: 1px solid var(--warn); color: #ff8a80; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; line-height: 1.4; }
   .form-row { margin-bottom: 14px; }
   .form-row label { display: block; font-size: 13px; color: #bbb; margin-bottom: 4px; }
   .form-row select { width: 100%; padding: 10px; font-size: 18px; background: #111; color: white; border: 1px solid #555; border-radius: 6px; }
@@ -49,11 +49,14 @@
 <body>
 
 <header>
-  <h1>AR手書き数字投票リーダー（手持ちICR版）</h1>
+  <h1>AR手書き投票リーダー</h1>
   <div class="header-right">
     <a class="license-link" href="./THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener">Licenses</a>
     <span class="badge" id="countBadge">集計済: 0 票</span>
-    <button class="btn btn-sub" style="padding:5px 10px;" onclick="exportCSV()">CSV保存</button>
+    <button class="btn btn-sub" onclick="exportCSV()">CSV保存</button>
+    <button class="btn btn-sub" onclick="exportBackupJSON()">JSON退避</button>
+    <button class="btn btn-sub" onclick="document.getElementById('restoreInput').click()">復元</button>
+    <input type="file" id="restoreInput" accept=".json" style="display:none;" onchange="importBackupJSON(event)">
   </div>
 </header>
 
@@ -93,7 +96,7 @@
         </div>
       </div>
       <div class="modal-actions">
-        <button class="btn btn-sub" style="flex:1;" onclick="closeModal()">破棄 / 閉じる</button>
+        <button class="btn btn-sub" style="flex:1; padding:10px;" onclick="closeModal()">破棄 / 閉じる</button>
         <button class="btn btn-primary" style="flex:1.5;" onclick="saveModalVote()">確定して保存</button>
       </div>
     </div>
@@ -107,6 +110,8 @@
 const MAX_CANDIDATES = 40;
 const WARP_W = 600;
 const WARP_H = 849;
+const THUMB_W = 240;
+const THUMB_H = 340;
 const MARKER_CENTER_X_RATIO = 170 / 1240;
 const MARKER_CENTER_Y_RATIO = 170 / 1754;
 
@@ -117,16 +122,21 @@ const DIGIT_BOX_H_RATIO = 0.11;
 
 // 手持ち撮影用チューニング定数
 const HIGH_CONFIDENCE = 0.85;
-const MIN_ACCEPT_CONFIDENCE = 0.70;
-const REQUIRED_AGREE_FRAMES = 2;
-const MAX_RETRY_ATTEMPTS = 5;
-const BLUR_SHARPNESS_THRESHOLD = 20.0;
+const MIN_ACCEPT_CONFIDENCE = 0.78;
+const MIN_CONF_MARGIN = 0.35;         // 第1候補と第2候補の最低確率差（誤確定防止）
+const REQUIRED_AGREE_FRAMES = 3;      // 3フレーム連続一致で確定
+const MAX_RETRY_ATTEMPTS = 6;
+const BLUR_SHARPNESS_THRESHOLD = 22.0;
 
-// 空欄・薄字判定の2段階閾値
-const BLANK_MAX_PEAK_DIFF = 6.0;
-const INK_MIN_PEAK_DIFF = 8.0;
+// 空欄・薄字判定の2段階閾値（背景ノイズ誤爆防止）
+const BLANK_MAX_PEAK_DIFF = 18.0;
+const INK_MIN_PEAK_DIFF = 24.0;
+const MIN_INK_PIXEL_COUNT = 25;
 
-let votesDB = JSON.parse(localStorage.getItem("ar_votes_icr_v3") || "{}");
+const STORAGE_KEY_META = "ar_votes_meta_v4";
+let votesDB = JSON.parse(localStorage.getItem(STORAGE_KEY_META) || "{}");
+const imageCache = {}; // sheetId -> DataURL (メモリキャッシュ + IndexedDB永続化)
+
 let isPaused = false;
 let isProcessing = false;
 let lastDetectTime = 0;
@@ -135,12 +145,92 @@ let cvReady = false;
 let jsOnnxRunner = null;
 let modelLoading = false;
 let openCvRequested = false;
-let dictionary, detectorParams, detector;
+let arucoBackend = null; // { mode: 'new'|'legacy', detector, dictionary, detectorParams }
 const retryBuffer = {};
 const lastOverlayCache = {};
 
 const procCanvas = document.createElement("canvas");
 const procCtx = procCanvas.getContext("2d", { willReadFrequently: true });
+
+// ==========================================
+// IndexedDB 画像ストレージ（localStorage 5MB上限回避）
+// ==========================================
+const IDB_NAME = "ARVoteImagesDB_v1";
+const IDB_STORE = "sheetImages";
+let idbInstance = null;
+
+function initImageDB() {
+  return new Promise(resolve => {
+    if (!window.indexedDB) { resolve(null); return; }
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = e => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = e => {
+      idbInstance = e.target.result;
+      const tx = idbInstance.transaction(IDB_STORE, "readonly");
+      const store = tx.objectStore(IDB_STORE);
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = ev => {
+        const cursor = ev.target.result;
+        if (cursor) {
+          imageCache[cursor.key] = cursor.value;
+          cursor.continue();
+        } else {
+          renderSidePanels();
+          resolve(idbInstance);
+        }
+      };
+      cursorReq.onerror = () => resolve(idbInstance);
+    };
+    req.onerror = () => resolve(null);
+  });
+}
+
+function saveImageToDB(sheetId, dataUrl) {
+  imageCache[sheetId] = dataUrl;
+  if (!idbInstance) return;
+  try {
+    const tx = idbInstance.transaction(IDB_STORE, "readwrite");
+    tx.objectStore(IDB_STORE).put(dataUrl, Number(sheetId));
+  } catch (e) {
+    console.warn("IndexedDB write warning:", e);
+  }
+}
+
+function deleteImageFromDB(sheetId) {
+  delete imageCache[sheetId];
+  if (!idbInstance) return;
+  try {
+    const tx = idbInstance.transaction(IDB_STORE, "readwrite");
+    tx.objectStore(IDB_STORE).delete(Number(sheetId));
+  } catch (e) {}
+}
+
+// ==========================================
+// OpenCV Mat スコープ管理（メモリリーク防止）
+// ==========================================
+class MatTracker {
+  constructor() {
+    this.items = [];
+  }
+  track(obj) {
+    if (obj) this.items.push(obj);
+    return obj;
+  }
+  disposeAll() {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const item = this.items[i];
+      if (item && typeof item.delete === "function") {
+        try { item.delete(); } catch (e) {}
+      }
+    }
+    this.items.length = 0;
+  }
+}
 
 function initSelects() {
   ["selectFirst", "selectSecond"].forEach(id => {
@@ -167,7 +257,7 @@ function playBeep(freq = 880, duration = 0.12) {
 }
 
 // ==========================================
-// WASM メモリゼロ・ゼロ依存 Pure-JS ONNX 推論エンジン
+// Pure-JS ONNX 推論エンジン（auto_pad 完全対応）
 // ==========================================
 function createPureJsOnnxRunner(arrayBuffer) {
   const bytes = new Uint8Array(arrayBuffer);
@@ -264,7 +354,7 @@ function createPureJsOnnxRunner(arrayBuffer) {
   }
 
   function parseAttribute(sub) {
-    let pos = 0, name = "", f = 0, i = 0, t = null;
+    let pos = 0, name = "", f = 0, i = 0, s = "", t = null;
     const ints = [], floats = [];
     while (pos < sub.length) {
       const [tag, p1] = readVarint(sub, pos); pos = p1;
@@ -277,6 +367,9 @@ function createPureJsOnnxRunner(arrayBuffer) {
         f = view.getFloat32(0, true); pos += 4;
       } else if (field === 3) {
         const [v, p2] = readVarint(sub, pos); pos = p2; i = v;
+      } else if (field === 4) {
+        const [len, p2] = readVarint(sub, pos); pos = p2;
+        s = decodeString(sub.subarray(pos, pos + len)); pos += len;
       } else if (field === 5) {
         const [len, p2] = readVarint(sub, pos); pos = p2;
         t = parseTensor(sub.subarray(pos, pos + len)); pos += len;
@@ -300,7 +393,7 @@ function createPureJsOnnxRunner(arrayBuffer) {
         pos = skipField(sub, pos, wire);
       }
     }
-    return { name, f, i, t, ints, floats };
+    return { name, f, i, s, t, ints, floats };
   }
 
   function parseNode(sub) {
@@ -317,7 +410,7 @@ function createPureJsOnnxRunner(arrayBuffer) {
         outputs.push(decodeString(sub.subarray(pos, pos + len))); pos += len;
       } else if (field === 4) {
         const [len, p2] = readVarint(sub, pos); pos = p2;
-        opType = decodeString(sub.subarray(pos, pos + len))); pos += len;
+        opType = decodeString(sub.subarray(pos, pos + len)); pos += len;
       } else if (field === 5) {
         const [len, p2] = readVarint(sub, pos); pos = p2;
         const a = parseAttribute(sub.subarray(pos, pos + len)); pos += len;
@@ -386,40 +479,79 @@ function createPureJsOnnxRunner(arrayBuffer) {
     throw new Error("ONNXグラフの解析に失敗しました");
   }
 
+  // auto_pad（SAME_UPPER / SAME_LOWER / VALID / NOTSET）対応パディング計算
+  function resolvePads(H, W_in, kH, kW, sH, sW, dH, dW, attrs) {
+    const autoPad = attrs.auto_pad ? attrs.auto_pad.s : "NOTSET";
+    if (autoPad === "SAME_UPPER" || autoPad === "SAME_LOWER") {
+      const outH = Math.ceil(H / sH);
+      const outW = Math.ceil(W_in / sW);
+      const effKH = (kH - 1) * dH + 1;
+      const effKW = (kW - 1) * dW + 1;
+      const padH = Math.max(0, (outH - 1) * sH + effKH - H);
+      const padW = Math.max(0, (outW - 1) * sW + effKW - W_in);
+      if (autoPad === "SAME_UPPER") {
+        const pT = Math.floor(padH / 2);
+        const pL = Math.floor(padW / 2);
+        return [pT, pL, padH - pT, padW - pL];
+      } else {
+        const pB = Math.floor(padH / 2);
+        const pR = Math.floor(padW / 2);
+        return [padH - pB, padW - pR, pB, pR];
+      }
+    }
+    if (autoPad === "VALID") {
+      return [0, 0, 0, 0];
+    }
+    return attrs.pads && attrs.pads.ints.length === 4 ? attrs.pads.ints : [0, 0, 0, 0];
+  }
+
   function opConv(X, W, B, attrs) {
     const [N, Cin, H, W_in] = X.shape;
     const [Cout, CinG, kH, kW] = W.shape;
-    const [sH, sW] = attrs.strides ? attrs.strides.ints : [1, 1];
-    const [pT, pL, pB, pR] = attrs.pads ? attrs.pads.ints : [0, 0, 0, 0];
-    const [dH, dW] = attrs.dilations ? attrs.dilations.ints : [1, 1];
+    const [sH, sW] = attrs.strides && attrs.strides.ints.length === 2 ? attrs.strides.ints : [1, 1];
+    const [dH, dW] = attrs.dilations && attrs.dilations.ints.length === 2 ? attrs.dilations.ints : [1, 1];
+    const [pT, pL, pB, pR] = resolvePads(H, W_in, kH, kW, sH, sW, dH, dW, attrs);
     const group = attrs.group ? attrs.group.i : 1;
     const outH = Math.floor((H + pT + pB - dH * (kH - 1) - 1) / sH) + 1;
     const outW = Math.floor((W_in + pL + pR - dW * (kW - 1) - 1) / sW) + 1;
     const out = new Float32Array(N * Cout * outH * outW);
     const coutPerG = Cout / group;
+    const xData = X.data;
+    const wData = W.data;
+    const bData = B ? B.data : null;
+    const inPlaneSize = H * W_in;
+    const outPlaneSize = outH * outW;
 
     for (let n = 0; n < N; n++) {
       for (let oc = 0; oc < Cout; oc++) {
         const g = Math.floor(oc / coutPerG);
-        const bias = B ? B.data[oc] : 0;
+        const bias = bData ? bData[oc] : 0;
+        const outBase = (n * Cout + oc) * outPlaneSize;
+        const wOcBase = oc * CinG * kH * kW;
+
         for (let oy = 0; oy < outH; oy++) {
+          const iyBase = oy * sH - pT;
+          const outRowBase = outBase + oy * outW;
           for (let ox = 0; ox < outW; ox++) {
+            const ixBase = ox * sW - pL;
             let sum = bias;
             for (let ic = 0; ic < CinG; ic++) {
-              const inC = g * CinG + ic;
+              const xInBase = (n * Cin + g * CinG + ic) * inPlaneSize;
+              const wIcBase = wOcBase + ic * kH * kW;
               for (let ky = 0; ky < kH; ky++) {
-                const iy = oy * sH - pT + ky * dH;
+                const iy = iyBase + ky * dH;
                 if (iy < 0 || iy >= H) continue;
+                const xRowBase = xInBase + iy * W_in;
+                const wRowBase = wIcBase + ky * kW;
                 for (let kx = 0; kx < kW; kx++) {
-                  const ix = ox * sW - pL + kx * dW;
-                  if (ix < 0 || ix >= W_in) continue;
-                  const xVal = X.data[((n * Cin + inC) * H + iy) * W_in + ix];
-                  const wVal = W.data[((oc * CinG + ic) * kH + ky) * kW + kx];
-                  sum += xVal * wVal;
+                  const ix = ixBase + kx * dW;
+                  if (ix >= 0 && ix < W_in) {
+                    sum += xData[xRowBase + ix] * wData[wRowBase + kx];
+                  }
                 }
               }
             }
-            out[((n * Cout + oc) * outH + oy) * outW + ox] = sum;
+            out[outRowBase + ox] = sum;
           }
         }
       }
@@ -430,28 +562,38 @@ function createPureJsOnnxRunner(arrayBuffer) {
   function opMaxPool(X, attrs) {
     const [N, C, H, W_in] = X.shape;
     const [kH, kW] = attrs.kernel_shape.ints;
-    const [sH, sW] = attrs.strides ? attrs.strides.ints : [1, 1];
-    const [pT, pL, pB, pR] = attrs.pads ? attrs.pads.ints : [0, 0, 0, 0];
+    const [sH, sW] = attrs.strides && attrs.strides.ints.length === 2 ? attrs.strides.ints : [1, 1];
+    const [pT, pL, pB, pR] = resolvePads(H, W_in, kH, kW, sH, sW, 1, 1, attrs);
     const outH = Math.floor((H + pT + pB - kH) / sH) + 1;
     const outW = Math.floor((W_in + pL + pR - kW) / sW) + 1;
     const out = new Float32Array(N * C * outH * outW);
+    const xData = X.data;
+    const inPlaneSize = H * W_in;
+    const outPlaneSize = outH * outW;
 
     for (let n = 0; n < N; n++) {
       for (let c = 0; c < C; c++) {
+        const xBase = (n * C + c) * inPlaneSize;
+        const outBase = (n * C + c) * outPlaneSize;
         for (let oy = 0; oy < outH; oy++) {
+          const iyBase = oy * sH - pT;
+          const outRowBase = outBase + oy * outW;
           for (let ox = 0; ox < outW; ox++) {
+            const ixBase = ox * sW - pL;
             let maxV = -Infinity;
             for (let ky = 0; ky < kH; ky++) {
-              const iy = oy * sH - pT + ky;
+              const iy = iyBase + ky;
               if (iy < 0 || iy >= H) continue;
+              const xRowBase = xBase + iy * W_in;
               for (let kx = 0; kx < kW; kx++) {
-                const ix = ox * sW - pL + kx;
-                if (ix < 0 || ix >= W_in) continue;
-                const v = X.data[((n * C + c) * H + iy) * W_in + ix];
-                if (v > maxV) maxV = v;
+                const ix = ixBase + kx;
+                if (ix >= 0 && ix < W_in) {
+                  const v = xData[xRowBase + ix];
+                  if (v > maxV) maxV = v;
+                }
               }
             }
-            out[((n * C + c) * outH + oy) * outW + ox] = maxV;
+            out[outRowBase + ox] = maxV;
           }
         }
       }
@@ -489,12 +631,19 @@ function createPureJsOnnxRunner(arrayBuffer) {
   function opMatMul(A, B) {
     const [M, K] = A.shape;
     const [, N] = B.shape;
+    if (A.data.length < M * K || B.data.length < K * N) {
+      throw new Error(`MatMul次元不整合: A=[${M},${K}], B=[${B.shape}]`);
+    }
     const out = new Float32Array(M * N);
     for (let m = 0; m < M; m++) {
-      for (let n = 0; n < N; n++) {
-        let sum = 0;
-        for (let k = 0; k < K; k++) sum += A.data[m * K + k] * B.data[k * N + n];
-        out[m * N + n] = sum;
+      const aBase = m * K;
+      const oBase = m * N;
+      for (let k = 0; k < K; k++) {
+        const aVal = A.data[aBase + k];
+        const bBase = k * N;
+        for (let n = 0; n < N; n++) {
+          out[oBase + n] += aVal * B.data[bBase + n];
+        }
       }
     }
     return { shape: [M, N], data: out };
@@ -572,8 +721,37 @@ function createPureJsOnnxRunner(arrayBuffer) {
 }
 
 // ==========================================
-// 1. CNNモデルをJSで即座に構築 -> 2. OpenCV.js を単独ロード
+// OpenCV.js ロード & ArUco API 互換アダプター
 // ==========================================
+function initArucoBackend() {
+  const dict = cv.getPredefinedDictionary ? cv.getPredefinedDictionary(cv.DICT_4X4_250) : new cv.Dictionary(cv.DICT_4X4_250);
+  if (typeof cv.aruco_ArucoDetector === "function" && typeof cv.aruco_DetectorParameters === "function") {
+    const params = new cv.aruco_DetectorParameters();
+    const refine = typeof cv.aruco_RefineParameters === "function"
+      ? new cv.aruco_RefineParameters(10, 3, true)
+      : undefined;
+    const detector = refine
+      ? new cv.aruco_ArucoDetector(dict, params, refine)
+      : new cv.aruco_ArucoDetector(dict, params);
+    arucoBackend = { mode: "new", detector, dictionary: dict, detectorParams: params };
+  } else if (typeof cv.detectMarkers === "function") {
+    const params = typeof cv.DetectorParameters === "function" ? new cv.DetectorParameters() : undefined;
+    arucoBackend = { mode: "legacy", dictionary: dict, detectorParams: params };
+  } else {
+    throw new Error("OpenCV.js に ArUco マーカー検出モジュールが含まれていません");
+  }
+}
+
+function runArucoDetect(rgbMat, corners, ids, rejected) {
+  if (arucoBackend.mode === "new") {
+    arucoBackend.detector.detectMarkers(rgbMat, corners, ids, rejected);
+  } else if (arucoBackend.detectorParams) {
+    cv.detectMarkers(rgbMat, arucoBackend.dictionary, corners, ids, arucoBackend.detectorParams, rejected);
+  } else {
+    cv.detectMarkers(rgbMat, arucoBackend.dictionary, corners, ids);
+  }
+}
+
 function loadOpenCvScript() {
   if (openCvRequested) return;
   openCvRequested = true;
@@ -621,8 +799,11 @@ async function loadOnnxModel() {
     document.getElementById("statusBanner").textContent = "CNNモデル構築中...";
     jsOnnxRunner = createPureJsOnnxRunner(modelBuffer);
 
-    // 推論テストを1回実行して正常動作を確認
-    jsOnnxRunner(new Float32Array(784));
+    // ダミー推論で次元整合性を起動時に検証
+    const testOut = jsOnnxRunner(new Float32Array(784));
+    if (!testOut || testOut.length !== 10) {
+      throw new Error("CNN出力次元が不正です");
+    }
 
     loadOpenCvScript();
   } catch (err) {
@@ -632,9 +813,14 @@ async function loadOnnxModel() {
 
 async function onOpenCvReady() {
   if (cvReady) return;
-  cvReady = true;
-  document.getElementById("statusBanner").textContent = "カメラ起動中...";
-  await startCamera();
+  try {
+    initArucoBackend();
+    cvReady = true;
+    document.getElementById("statusBanner").textContent = "カメラ起動中...";
+    await startCamera();
+  } catch (err) {
+    document.getElementById("statusBanner").textContent = "OpenCV初期化エラー: " + err.message;
+  }
 }
 
 async function startCamera() {
@@ -646,11 +832,6 @@ async function startCamera() {
     });
     video.srcObject = stream;
     await video.play();
-
-    dictionary = cv.getPredefinedDictionary(cv.DICT_4X4_250);
-    detectorParams = new cv.aruco_DetectorParameters();
-    let refineParams = new cv.aruco_RefineParameters(10, 3, true);
-    detector = new cv.aruco_ArucoDetector(dictionary, detectorParams, refineParams);
 
     renderSidePanels();
     requestAnimationFrame(processFrame);
@@ -664,22 +845,29 @@ async function processFrame() {
   const canvas = document.getElementById("outputCanvas");
   if (video.readyState === video.HAVE_ENOUGH_DATA && !isProcessing) {
     const now = performance.now();
-    if (now - lastDetectTime >= 45) {
+    // 80ms周期（約12.5fps）で実行し、iPadのCPU負荷と発熱を抑制
+    if (now - lastDetectTime >= 80) {
       isProcessing = true;
       lastDetectTime = now;
       try {
         const vw = video.videoWidth;
         const vh = video.videoHeight;
-        canvas.width = vw;
-        canvas.height = vh;
+        if (canvas.width !== vw || canvas.height !== vh) {
+          canvas.width = vw;
+          canvas.height = vh;
+        }
         const ctx = canvas.getContext("2d");
         ctx.drawImage(video, 0, 0, vw, vh);
 
         if (!isPaused && cvReady && jsOnnxRunner) {
           const scale = vw > 1280 ? (1280 / vw) : 1.0;
-          procCanvas.width = Math.round(vw * scale);
-          procCanvas.height = Math.round(vh * scale);
-          procCtx.drawImage(video, 0, 0, procCanvas.width, procCanvas.height);
+          const pw = Math.round(vw * scale);
+          const ph = Math.round(vh * scale);
+          if (procCanvas.width !== pw || procCanvas.height !== ph) {
+            procCanvas.width = pw;
+            procCanvas.height = ph;
+          }
+          procCtx.drawImage(video, 0, 0, pw, ph);
 
           await detectAndReadSheets(procCanvas, canvas, 1.0 / scale);
         }
@@ -754,7 +942,7 @@ function drawDigitConfidenceOverlays(canvas, invH, preds) {
     } else {
       const pct = Math.round(p.conf * 100);
       text = `${p.digit} (${pct}%)`;
-      if (p.conf < MIN_ACCEPT_CONFIDENCE) {
+      if (p.conf < MIN_ACCEPT_CONFIDENCE || (p.margin !== undefined && p.margin < MIN_CONF_MARGIN)) {
         color = "#ff5252";
       } else if (p.conf < HIGH_CONFIDENCE) {
         color = "#ffab40";
@@ -789,7 +977,7 @@ function drawDigitConfidenceOverlays(canvas, invH, preds) {
 }
 
 // ==========================================
-// 局所背景差分＋確実空欄判定＋重心合わせCNN推論
+// 仕切り線マスク＋背景差分＋Top-2マージンCNN推論
 // ==========================================
 async function recognizeFourDigits(grayMat) {
   const predictions = [];
@@ -801,44 +989,52 @@ async function recognizeFourDigits(grayMat) {
     const bh = Math.round(WARP_H * DIGIT_BOX_H_RATIO * 0.88);
 
     const rect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), bw, bh);
-    let roi = null, roiCont = null, bgBlur = null, inkMat = null, binMat = null, kernel = null;
-    let contours = null, hierarchy = null;
-    let digitCrop = null, dilKernel = null, resized = null;
+    const mt = new MatTracker();
     let singleData = null;
 
     try {
-      roi = grayMat.roi(rect);
-      roiCont = roi.clone();
+      const roi = mt.track(grayMat.roi(rect));
+      const roiCont = mt.track(roi.clone());
 
-      bgBlur = new cv.Mat();
+      const bgBlur = mt.track(new cv.Mat());
       cv.GaussianBlur(roiCont, bgBlur, new cv.Size(25, 25), 0);
 
       const totalPx = bw * bh;
       const srcData = roiCont.data;
       const bgData = bgBlur.data;
       const diffs = new Float32Array(totalPx);
+      const borderMargin = 3; // 外周3pxを強制マスクして連枠仕切り線の侵入を遮断
 
-      for (let p = 0; p < totalPx; p++) {
-        const d = bgData[p] - srcData[p];
-        diffs[p] = d > 0 ? d : 0;
+      for (let y = 0; y < bh; y++) {
+        const isEdgeY = (y < borderMargin || y >= bh - borderMargin);
+        for (let x = 0; x < bw; x++) {
+          const idx = y * bw + x;
+          if (isEdgeY || x < borderMargin || x >= bw - borderMargin) {
+            diffs[idx] = 0;
+          } else {
+            const d = bgData[idx] - srcData[idx];
+            diffs[idx] = d > 0 ? d : 0;
+          }
+        }
       }
 
       const sortedDiffs = Array.from(diffs).sort((a, b) => a - b);
-      const peakDiff = sortedDiffs[Math.floor(totalPx * 0.995)];
+      const peakDiff = sortedDiffs[Math.floor(totalPx * 0.992)];
 
       if (peakDiff < BLANK_MAX_PEAK_DIFF) {
-        predictions.push({ digit: null, conf: 1.0, isBlank: true, err: "未記入" });
+        predictions.push({ digit: null, conf: 1.0, margin: 1.0, isBlank: true, err: "未記入" });
         continue;
       }
       if (peakDiff < INK_MIN_PEAK_DIFF) {
-        predictions.push({ digit: null, conf: 0.0, isBlank: false, err: "薄字または未記入" });
+        predictions.push({ digit: null, conf: 0.0, margin: 0.0, isBlank: false, err: "薄字または汚れ" });
         continue;
       }
 
-      inkMat = new cv.Mat(bh, bw, cv.CV_8U);
+      const inkMat = mt.track(new cv.Mat(bh, bw, cv.CV_8U));
       const inkData = inkMat.data;
-      const noiseFloor = Math.max(3.8, peakDiff * 0.24);
-      const scaleFactor = 255.0 / Math.max(6.0, peakDiff - noiseFloor);
+      const noiseFloor = Math.max(8.0, peakDiff * 0.28);
+      const scaleFactor = 255.0 / Math.max(10.0, peakDiff - noiseFloor);
+      let activeInkCount = 0;
 
       for (let p = 0; p < totalPx; p++) {
         const d = diffs[p];
@@ -846,17 +1042,24 @@ async function recognizeFourDigits(grayMat) {
           inkData[p] = 0;
         } else {
           const val = (d - noiseFloor) * scaleFactor;
-          inkData[p] = val > 255 ? 255 : Math.round(val);
+          const clamped = val > 255 ? 255 : Math.round(val);
+          inkData[p] = clamped;
+          if (clamped > 60) activeInkCount++;
         }
       }
 
-      binMat = new cv.Mat();
-      cv.threshold(inkMat, binMat, 55, 255, cv.THRESH_BINARY);
-      kernel = cv.Mat.ones(2, 2, cv.CV_8U);
+      if (activeInkCount < MIN_INK_PIXEL_COUNT) {
+        predictions.push({ digit: null, conf: 1.0, margin: 1.0, isBlank: true, err: "未記入" });
+        continue;
+      }
+
+      const binMat = mt.track(new cv.Mat());
+      cv.threshold(inkMat, binMat, 60, 255, cv.THRESH_BINARY);
+      const kernel = mt.track(cv.Mat.ones(2, 2, cv.CV_8U));
       cv.dilate(binMat, binMat, kernel);
 
-      contours = new cv.MatVector();
-      hierarchy = new cv.Mat();
+      const contours = mt.track(new cv.MatVector());
+      const hierarchy = mt.track(new cv.Mat());
       cv.findContours(binMat, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
 
       const rects = [];
@@ -865,12 +1068,14 @@ async function recognizeFourDigits(grayMat) {
         const cnt = contours.get(c);
         const r = cv.boundingRect(cnt);
         cnt.delete();
-        const touchesEdge = (r.x <= 2 || r.y <= 2 || r.x + r.width >= bw - 2 || r.y + r.height >= bh - 2);
-        const isThinBorder = touchesEdge && (r.width > bw * 0.65 || r.height > bh * 0.65);
-        if (isThinBorder) continue;
+
+        // マスク内縁に張り付き、かつ上下85%以上を貫通する極細の仕切り線残りのみ除外
+        const nearSide = (r.x <= borderMargin + 1 || r.x + r.width >= bw - borderMargin - 1);
+        const spansFullHeight = (r.height >= bh * 0.85) && (r.width <= 5);
+        if (nearSide && spansFullHeight) continue;
 
         const area = r.width * r.height;
-        if (area < 18) continue;
+        if (area < 20) continue;
         rects.push(r);
         if (area > maxArea) maxArea = area;
       }
@@ -887,12 +1092,12 @@ async function recognizeFourDigits(grayMat) {
       }
 
       if (!valid || maxX <= minX || maxY <= minY) {
-        predictions.push({ digit: null, conf: 1.0, isBlank: true, err: "未記入" });
+        predictions.push({ digit: null, conf: 1.0, margin: 1.0, isBlank: true, err: "未記入" });
         continue;
       }
 
       const bound = new cv.Rect(minX, minY, maxX - minX, maxY - minY);
-      digitCrop = inkMat.roi(bound).clone();
+      const digitCrop = mt.track(inkMat.roi(bound).clone());
 
       const cropPx = bound.width * bound.height;
       let fgCount = 0;
@@ -905,7 +1110,7 @@ async function recognizeFourDigits(grayMat) {
       const maxDim = Math.max(bound.width, bound.height);
       if (fgRatio < 0.28) {
         const kSize = maxDim >= 36 ? 3 : 2;
-        dilKernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(kSize, kSize));
+        const dilKernel = mt.track(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(kSize, kSize)));
         cv.dilate(digitCrop, digitCrop, dilKernel);
       }
 
@@ -913,7 +1118,7 @@ async function recognizeFourDigits(grayMat) {
       const newW = Math.max(1, Math.round(bound.width * scale));
       const newH = Math.max(1, Math.round(bound.height * scale));
 
-      resized = new cv.Mat();
+      const resized = mt.track(new cv.Mat());
       cv.resize(digitCrop, resized, new cv.Size(newW, newH), 0, 0, cv.INTER_AREA);
 
       const rData = resized.data;
@@ -957,45 +1162,52 @@ async function recognizeFourDigits(grayMat) {
         }
       }
     } finally {
-      if (roi) roi.delete();
-      if (roiCont) roiCont.delete();
-      if (bgBlur) bgBlur.delete();
-      if (inkMat) inkMat.delete();
-      if (binMat) binMat.delete();
-      if (kernel) kernel.delete();
-      if (contours) contours.delete();
-      if (hierarchy) hierarchy.delete();
-      if (digitCrop) digitCrop.delete();
-      if (dilKernel) dilKernel.delete();
-      if (resized) resized.delete();
+      mt.disposeAll();
     }
 
     const logits = Array.from(jsOnnxRunner(singleData));
-
     const maxLogit = Math.max(...logits);
     const exps = logits.map(v => Math.exp(v - maxLogit));
     const sumExp = exps.reduce((a, b) => a + b, 0);
     const probs = exps.map(v => v / sumExp);
 
-    let bestDigit = 0;
-    let bestProb = probs[0];
-    for (let d = 1; d < 10; d++) {
+    // Top-1 と Top-2 の確率を取得してマージンを算出
+    let bestDigit = 0, bestProb = -1;
+    let secondDigit = 0, secondProb = -1;
+    for (let d = 0; d < 10; d++) {
       if (probs[d] > bestProb) {
+        secondProb = bestProb;
+        secondDigit = bestDigit;
         bestProb = probs[d];
         bestDigit = d;
+      } else if (probs[d] > secondProb) {
+        secondProb = probs[d];
+        secondDigit = d;
       }
     }
 
+    const margin = bestProb - secondProb;
     const pct = Math.round(bestProb * 100);
+    const secPct = Math.round(secondProb * 100);
+
     if (bestProb < MIN_ACCEPT_CONFIDENCE) {
       predictions.push({
         digit: bestDigit,
         conf: bestProb,
+        margin,
         isBlank: false,
-        err: `判別困難(${bestDigit}?:${pct}%)`
+        err: `確信度不足(${bestDigit}?:${pct}%)`
+      });
+    } else if (margin < MIN_CONF_MARGIN) {
+      predictions.push({
+        digit: bestDigit,
+        conf: bestProb,
+        margin,
+        isBlank: false,
+        err: `類似文字注意(${bestDigit}:${pct}% / ${secondDigit}:${secPct}%)`
       });
     } else {
-      predictions.push({ digit: bestDigit, conf: bestProb, isBlank: false, err: null });
+      predictions.push({ digit: bestDigit, conf: bestProb, margin, isBlank: false, err: null });
     }
   }
   return predictions;
@@ -1004,16 +1216,16 @@ async function recognizeFourDigits(grayMat) {
 function resolveTwoDigitField(tensPred, onesPred, label) {
   const errors = [];
   let value = null;
-  let fieldConf = 0;
+  let fieldScore = 0;
 
   if (tensPred.digit !== null && onesPred.digit !== null) {
     value = tensPred.digit * 10 + onesPred.digit;
-    fieldConf = Math.min(tensPred.conf, onesPred.conf);
+    fieldScore = Math.min(tensPred.conf, onesPred.conf) + Math.min(tensPred.margin, onesPred.margin) * 0.5;
     if (tensPred.err) errors.push(`${label}(10): ${tensPred.err}`);
     if (onesPred.err) errors.push(`${label}(1): ${onesPred.err}`);
   } else if (tensPred.isBlank && onesPred.digit !== null && onesPred.digit >= 1) {
     value = onesPred.digit;
-    fieldConf = onesPred.conf;
+    fieldScore = onesPred.conf + onesPred.margin * 0.5;
     if (onesPred.err) errors.push(`${label}(1): ${onesPred.err}`);
   } else if (tensPred.isBlank && onesPred.isBlank) {
     errors.push(`${label}: 未記入`);
@@ -1026,38 +1238,62 @@ function resolveTwoDigitField(tensPred, onesPred, label) {
     errors.push(`${label}範囲外(${String(value).padStart(2, "0")})`);
   }
 
-  return { value, conf: fieldConf, errors };
+  return { value, score: fieldScore, errors };
 }
 
+// 1位欄と2位欄の周辺を直接評価するピント判定
 function computeSharpness(grayMat) {
-  const checkRect = new cv.Rect(Math.round(WARP_W * 0.22), Math.round(WARP_H * 0.04), Math.round(WARP_W * 0.56), Math.round(WARP_H * 0.14));
-  let roi = grayMat.roi(checkRect);
-  let lap = new cv.Mat(), mean = new cv.Mat(), stddev = new cv.Mat();
-  cv.Laplacian(roi, lap, cv.CV_64F);
-  cv.meanStdDev(lap, mean, stddev);
-  const sd = stddev.doubleAt(0, 0);
-  roi.delete(); lap.delete(); mean.delete(); stddev.delete();
-  return sd * sd;
+  const mt = new MatTracker();
+  try {
+    const rects = [
+      new cv.Rect(Math.round(WARP_W * 0.34), Math.round(WARP_H * 0.35), Math.round(WARP_W * 0.32), Math.round(WARP_H * 0.16)),
+      new cv.Rect(Math.round(WARP_W * 0.34), Math.round(WARP_H * 0.64), Math.round(WARP_W * 0.32), Math.round(WARP_H * 0.16))
+    ];
+    let minVar = Infinity;
+    for (const r of rects) {
+      const roi = mt.track(grayMat.roi(r));
+      const lap = mt.track(new cv.Mat());
+      const mean = mt.track(new cv.Mat());
+      const stddev = mt.track(new cv.Mat());
+      cv.Laplacian(roi, lap, cv.CV_64F);
+      cv.meanStdDev(lap, mean, stddev);
+      const sd = stddev.doubleAt(0, 0);
+      const v = sd * sd;
+      if (v < minVar) minVar = v;
+    }
+    return minVar;
+  } finally {
+    mt.disposeAll();
+  }
 }
 
-function buildAnnotatedWarpedDataUrl(warpedMat, preds) {
-  const tmpCanvas = document.createElement("canvas");
-  cv.imshow(tmpCanvas, warpedMat);
+// 軽量サムネイル（幅240px）に縮小し、パーセンテージオーバーラップを描画してDataURL化
+function buildAnnotatedThumbDataUrl(warpedMat, preds) {
+  const fullCanvas = document.createElement("canvas");
+  cv.imshow(fullCanvas, warpedMat);
   const identityH = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-  drawDigitConfidenceOverlays(tmpCanvas, identityH, preds);
-  return tmpCanvas.toDataURL("image/jpeg", 0.75);
+  drawDigitConfidenceOverlays(fullCanvas, identityH, preds);
+
+  const thumbCanvas = document.createElement("canvas");
+  thumbCanvas.width = THUMB_W;
+  thumbCanvas.height = THUMB_H;
+  const tCtx = thumbCanvas.getContext("2d");
+  tCtx.drawImage(fullCanvas, 0, 0, THUMB_W, THUMB_H);
+  return thumbCanvas.toDataURL("image/jpeg", 0.68);
 }
 
 async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
-  let src = cv.imread(smallCanvas);
-  let rgb = new cv.Mat();
-  let corners = new cv.MatVector();
-  let ids = new cv.Mat();
-  let rejected = new cv.MatVector();
+  const mt = new MatTracker();
 
   try {
+    const src = mt.track(cv.imread(smallCanvas));
+    const rgb = mt.track(new cv.Mat());
+    const corners = mt.track(new cv.MatVector());
+    const ids = mt.track(new cv.Mat());
+    const rejected = mt.track(new cv.MatVector());
+
     cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
-    detector.detectMarkers(rgb, corners, ids, rejected);
+    runArucoDetect(rgb, corners, ids, rejected);
 
     const sheetGroups = {};
     if (ids.rows > 0) {
@@ -1078,7 +1314,7 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
 
     const now = performance.now();
     for (const key of Object.keys(retryBuffer)) {
-      if (now - retryBuffer[key].lastSeen > 1500) delete retryBuffer[key];
+      if (now - retryBuffer[key].lastSeen > 1800) delete retryBuffer[key];
     }
 
     let detectedCount = 0;
@@ -1092,147 +1328,145 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
       const dispPts = orderedPts.map(p => ({ x: p.x * displayScale, y: p.y * displayScale }));
       detectedCount++;
 
-      const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
-      const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
-      let dispSrcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-        dispPts[0].x, dispPts[0].y, dispPts[1].x, dispPts[1].y,
-        dispPts[2].x, dispPts[2].y, dispPts[3].x, dispPts[3].y
-      ]);
-      let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-        mOffX, mOffY, WARP_W - mOffX, mOffY, WARP_W - mOffX, WARP_H - mOffY, mOffX, WARP_H - mOffY
-      ]);
-      let invM = cv.getPerspectiveTransform(dstTri, dispSrcTri);
-      const invH = [
-        invM.doubleAt(0, 0), invM.doubleAt(0, 1), invM.doubleAt(0, 2),
-        invM.doubleAt(1, 0), invM.doubleAt(1, 1), invM.doubleAt(1, 2),
-        invM.doubleAt(2, 0), invM.doubleAt(2, 1), invM.doubleAt(2, 2)
-      ];
-      dispSrcTri.delete();
-      invM.delete();
-
-      if (votesDB[sheetId]) {
-        drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} 済`);
-        if (lastOverlayCache[sheetId]) {
-          drawDigitConfidenceOverlays(displayCanvas, invH, lastOverlayCache[sheetId]);
-        }
-        dstTri.delete();
-        delete retryBuffer[sheetId];
-        continue;
-      }
-
-      let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-        orderedPts[0].x, orderedPts[0].y, orderedPts[1].x, orderedPts[1].y,
-        orderedPts[2].x, orderedPts[2].y, orderedPts[3].x, orderedPts[3].y
-      ]);
-      let M = cv.getPerspectiveTransform(srcTri, dstTri);
-      let warped = new cv.Mat();
-      cv.warpPerspective(rgb, warped, M, new cv.Size(WARP_W, WARP_H));
-
-      let gray = new cv.Mat();
-      cv.cvtColor(warped, gray, cv.COLOR_RGB2GRAY);
-      srcTri.delete(); dstTri.delete(); M.delete();
-
-      if (computeSharpness(gray) < BLUR_SHARPNESS_THRESHOLD) {
-        drawQuad(displayCanvas, dispPts, "#ffab40", `ID:${sheetId} ピント調整中`);
-        warped.delete(); gray.delete();
-        continue;
-      }
-
-      let preds;
+      const sheetMt = new MatTracker();
       try {
-        preds = await recognizeFourDigits(gray);
-      } finally {
-        gray.delete();
-      }
+        const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
+        const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
+        const dispSrcTri = sheetMt.track(cv.matFromArray(4, 1, cv.CV_32FC2, [
+          dispPts[0].x, dispPts[0].y, dispPts[1].x, dispPts[1].y,
+          dispPts[2].x, dispPts[2].y, dispPts[3].x, dispPts[3].y
+        ]));
+        const dstTri = sheetMt.track(cv.matFromArray(4, 1, cv.CV_32FC2, [
+          mOffX, mOffY, WARP_W - mOffX, mOffY, WARP_W - mOffX, WARP_H - mOffY, mOffX, WARP_H - mOffY
+        ]));
+        const invM = sheetMt.track(cv.getPerspectiveTransform(dstTri, dispSrcTri));
+        const invH = [
+          invM.doubleAt(0, 0), invM.doubleAt(0, 1), invM.doubleAt(0, 2),
+          invM.doubleAt(1, 0), invM.doubleAt(1, 1), invM.doubleAt(1, 2),
+          invM.doubleAt(2, 0), invM.doubleAt(2, 1), invM.doubleAt(2, 2)
+        ];
 
-      lastOverlayCache[sheetId] = preds;
-      drawDigitConfidenceOverlays(displayCanvas, invH, preds);
+        if (votesDB[sheetId]) {
+          drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} 済`);
+          if (lastOverlayCache[sheetId]) {
+            drawDigitConfidenceOverlays(displayCanvas, invH, lastOverlayCache[sheetId]);
+          }
+          delete retryBuffer[sheetId];
+          continue;
+        }
 
-      const res1 = resolveTwoDigitField(preds[0], preds[1], "1位");
-      const res2 = resolveTwoDigitField(preds[2], preds[3], "2位");
+        const srcTri = sheetMt.track(cv.matFromArray(4, 1, cv.CV_32FC2, [
+          orderedPts[0].x, orderedPts[0].y, orderedPts[1].x, orderedPts[1].y,
+          orderedPts[2].x, orderedPts[2].y, orderedPts[3].x, orderedPts[3].y
+        ]));
+        const M = sheetMt.track(cv.getPerspectiveTransform(srcTri, dstTri));
+        const warped = sheetMt.track(new cv.Mat());
+        cv.warpPerspective(rgb, warped, M, new cv.Size(WARP_W, WARP_H));
 
-      const first = res1.value;
-      const second = res2.value;
-      const errors = [...res1.errors, ...res2.errors];
-      if (first !== null && second !== null && first === second) {
-        errors.push(`1位・2位重複(${String(first).padStart(2, "0")})`);
-      }
+        const gray = sheetMt.track(new cv.Mat());
+        cv.cvtColor(warped, gray, cv.COLOR_RGB2GRAY);
 
-      const errorStr = errors.length > 0 ? errors.join(" / ") : null;
-      const minConf = Math.min(res1.conf, res2.conf);
+        if (computeSharpness(gray) < BLUR_SHARPNESS_THRESHOLD) {
+          drawQuad(displayCanvas, dispPts, "#ffab40", `ID:${sheetId} 記入欄ピント調整中`);
+          continue;
+        }
 
-      if (!retryBuffer[sheetId]) {
-        retryBuffer[sheetId] = {
-          attempts: 0,
-          lastSig: null,
-          agreeCount: 0,
-          bestScore: -1,
-          bestCandidate: null,
-          lastSeen: now
-        };
-      }
-      const rb = retryBuffer[sheetId];
-      rb.attempts++;
-      rb.lastSeen = now;
+        const preds = await recognizeFourDigits(gray);
+        lastOverlayCache[sheetId] = preds;
+        drawDigitConfidenceOverlays(displayCanvas, invH, preds);
 
-      const sig = `${first}_${second}`;
-      if (!errorStr) {
-        if (rb.lastSig === sig) {
-          rb.agreeCount++;
+        const res1 = resolveTwoDigitField(preds[0], preds[1], "1位");
+        const res2 = resolveTwoDigitField(preds[2], preds[3], "2位");
+
+        const first = res1.value;
+        const second = res2.value;
+        const errors = [...res1.errors, ...res2.errors];
+        if (first !== null && second !== null && first === second) {
+          errors.push(`1位・2位重複(${String(first).padStart(2, "0")})`);
+        }
+
+        const errorStr = errors.length > 0 ? errors.join(" / ") : null;
+        const combinedScore = Math.min(res1.score, res2.score);
+
+        if (!retryBuffer[sheetId]) {
+          retryBuffer[sheetId] = {
+            attempts: 0,
+            lastSig: null,
+            agreeCount: 0,
+            bestScore: -1,
+            bestCandidate: null,
+            lastSeen: now
+          };
+        }
+        const rb = retryBuffer[sheetId];
+        rb.attempts++;
+        rb.lastSeen = now;
+
+        const sig = `${first}_${second}`;
+        if (!errorStr) {
+          if (rb.lastSig === sig) {
+            rb.agreeCount++;
+          } else {
+            rb.lastSig = sig;
+            rb.agreeCount = 1;
+          }
+          if (combinedScore > rb.bestScore) {
+            rb.bestScore = combinedScore;
+            rb.bestCandidate = {
+              first,
+              second,
+              preds,
+              thumbDataUrl: buildAnnotatedThumbDataUrl(warped, preds)
+            };
+          }
         } else {
-          rb.lastSig = sig;
-          rb.agreeCount = 1;
+          rb.lastSig = null;
+          rb.agreeCount = 0;
         }
-        if (minConf > rb.bestScore) {
-          rb.bestScore = minConf;
-          rb.bestCandidate = { first, second, preds, imgDataUrl: buildAnnotatedWarpedDataUrl(warped, preds) };
-        }
-      } else {
-        rb.lastSig = null;
-        rb.agreeCount = 0;
-      }
 
-      if (!errorStr && rb.agreeCount >= REQUIRED_AGREE_FRAMES) {
-        const imgDataUrl = buildAnnotatedWarpedDataUrl(warped, preds);
-        warped.delete();
+        if (!errorStr && rb.agreeCount >= REQUIRED_AGREE_FRAMES) {
+          const thumbDataUrl = buildAnnotatedThumbDataUrl(warped, preds);
+          delete retryBuffer[sheetId];
+
+          drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} [${String(first).padStart(2,"0")} / ${String(second).padStart(2,"0")}]`);
+          saveImageToDB(sheetId, thumbDataUrl);
+          votesDB[sheetId] = { sheetId, first, second, time: new Date().toLocaleTimeString() };
+          saveMetaDB();
+          playBeep(1046, 0.12);
+          continue;
+        }
+
+        if (rb.attempts < MAX_RETRY_ATTEMPTS) {
+          drawQuad(displayCanvas, dispPts, "#38bdf8", `ID:${sheetId} 読み取り中 (${rb.attempts}/${MAX_RETRY_ATTEMPTS})`);
+          continue;
+        }
+
+        const fallbackThumb = buildAnnotatedThumbDataUrl(warped, preds);
         delete retryBuffer[sheetId];
 
-        drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} [${String(first).padStart(2,"0")} / ${String(second).padStart(2,"0")}]`);
-        votesDB[sheetId] = { sheetId, first, second, imgDataUrl, time: new Date().toLocaleTimeString() };
-        saveDB();
-        playBeep(1046, 0.12);
-        continue;
-      }
-
-      if (rb.attempts < MAX_RETRY_ATTEMPTS) {
-        warped.delete();
-        drawQuad(displayCanvas, dispPts, "#38bdf8", `ID:${sheetId} 読み取り中 (${rb.attempts}/${MAX_RETRY_ATTEMPTS})`);
-        continue;
-      }
-
-      const fallbackImg = buildAnnotatedWarpedDataUrl(warped, preds);
-      warped.delete();
-      delete retryBuffer[sheetId];
-
-      if (rb.bestCandidate) {
-        const { first: bf, second: bs, preds: bPreds, imgDataUrl: bImg } = rb.bestCandidate;
-        lastOverlayCache[sheetId] = bPreds;
-        drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} [${String(bf).padStart(2,"0")} / ${String(bs).padStart(2,"0")}]`);
-        votesDB[sheetId] = { sheetId, first: bf, second: bs, imgDataUrl: bImg, time: new Date().toLocaleTimeString() };
-        saveDB();
-        playBeep(1046, 0.12);
-      } else {
-        drawQuad(displayCanvas, dispPts, "#ff5252", `ID:${sheetId} 要確認`);
-        playBeep(330, 0.25);
-        openModal({ sheetId, first, second, imgDataUrl: fallbackImg, error: errorStr });
-        break;
+        if (rb.bestCandidate) {
+          const { first: bf, second: bs, preds: bPreds, thumbDataUrl: bThumb } = rb.bestCandidate;
+          lastOverlayCache[sheetId] = bPreds;
+          drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} [${String(bf).padStart(2,"0")} / ${String(bs).padStart(2,"0")}]`);
+          saveImageToDB(sheetId, bThumb);
+          votesDB[sheetId] = { sheetId, first: bf, second: bs, time: new Date().toLocaleTimeString() };
+          saveMetaDB();
+          playBeep(1046, 0.12);
+        } else {
+          drawQuad(displayCanvas, dispPts, "#ff5252", `ID:${sheetId} 要確認`);
+          playBeep(330, 0.25);
+          openModal({ sheetId, first, second, imgDataUrl: fallbackThumb, error: errorStr });
+          break;
+        }
+      } finally {
+        sheetMt.disposeAll();
       }
     }
 
     document.getElementById("statusBanner").textContent =
       detectedCount > 0 ? `${detectedCount} 枚読み取り中...` : "手書き投票用紙をカメラに映してください";
   } finally {
-    src.delete(); rgb.delete(); corners.delete(); ids.delete(); rejected.delete();
+    mt.disposeAll();
   }
 }
 
@@ -1244,6 +1478,18 @@ function drawQuad(canvas, pts, color, label) {
   ctx.closePath(); ctx.stroke();
   ctx.fillStyle = color; ctx.font = "bold 26px sans-serif";
   ctx.fillText(label, pts[0].x, pts[0].y - 12);
+}
+
+function openModalById(sheetId) {
+  const v = votesDB[sheetId];
+  if (!v) return;
+  openModal({
+    sheetId: v.sheetId,
+    first: v.first,
+    second: v.second,
+    imgDataUrl: imageCache[v.sheetId] || "",
+    error: null
+  });
 }
 
 function openModal(data) {
@@ -1271,8 +1517,11 @@ function saveModalVote() {
   if (!f || !s) { alert("1位と2位の両方を選択してください。"); return; }
   if (f === s) { alert("1位と2位に同じ作品は選べません。"); return; }
   const id = currentEditingSheet.sheetId;
-  votesDB[id] = { sheetId: id, first: f, second: s, imgDataUrl: currentEditingSheet.imgDataUrl, time: new Date().toLocaleTimeString() + " (修正済)" };
-  saveDB();
+  if (currentEditingSheet.imgDataUrl) {
+    saveImageToDB(id, currentEditingSheet.imgDataUrl);
+  }
+  votesDB[id] = { sheetId: id, first: f, second: s, time: new Date().toLocaleTimeString() + " (修正済)" };
+  saveMetaDB();
   closeModal();
 }
 
@@ -1280,12 +1529,17 @@ function deleteVote(sheetId) {
   if (confirm(`Sheet ID: ${sheetId} のデータを削除しますか？`)) {
     delete votesDB[sheetId];
     delete lastOverlayCache[sheetId];
-    saveDB();
+    deleteImageFromDB(sheetId);
+    saveMetaDB();
   }
 }
 
-function saveDB() {
-  localStorage.setItem("ar_votes_icr_v3", JSON.stringify(votesDB));
+function saveMetaDB() {
+  try {
+    localStorage.setItem(STORAGE_KEY_META, JSON.stringify(votesDB));
+  } catch (e) {
+    alert("ブラウザ保存容量警告: CSV保存またはJSON退避を実行してください。");
+  }
   renderSidePanels();
 }
 
@@ -1300,37 +1554,54 @@ function switchTab(tab) {
 function renderSidePanels() {
   const list = Object.values(votesDB).sort((a, b) => b.sheetId - a.sheetId);
   document.getElementById("countBadge").textContent = `集計済: ${list.length} 票`;
-  document.getElementById("historyPanel").innerHTML = list.map(v => `
-    <div class="vote-item">
-      <img src="${v.imgDataUrl}" alt="sheet">
-      <div class="vote-info">
-        <div><strong>ID: ${String(v.sheetId).padStart(3, "0")}</strong> <span style="font-size:11px;color:#888;">${v.time}</span></div>
-        <div style="margin-top:4px;">1位: <b>${String(v.first).padStart(2, "0")}番</b> ／ 2位: <b>${String(v.second).padStart(2, "0")}番</b></div>
-      </div>
-      <div>
-        <button class="btn btn-edit" onclick='openModal(${JSON.stringify({sheetId: v.sheetId, first: v.first, second: v.second, imgDataUrl: v.imgDataUrl, error: null})})'>修正</button>
-        <button class="btn btn-del" onclick="deleteVote(${v.sheetId})">削除</button>
-      </div>
-    </div>
-  `).join("") || "<p style='color:#777;text-align:center;'>まだ読み取りデータがありません</p>";
 
+  // HTML属性に巨大Base64文字列を埋め込まず、数値IDのみを参照
+  document.getElementById("historyPanel").innerHTML = list.map(v => {
+    const thumbSrc = imageCache[v.sheetId] || "";
+    return `
+      <div class="vote-item">
+        <img src="${thumbSrc}" alt="sheet">
+        <div class="vote-info">
+          <div><strong>ID: ${String(v.sheetId).padStart(3, "0")}</strong> <span style="font-size:11px;color:#888;">${v.time}</span></div>
+          <div style="margin-top:4px;">1位: <b>${String(v.first).padStart(2, "0")}番</b> ／ 2位: <b>${String(v.second).padStart(2, "0")}番</b></div>
+        </div>
+        <div>
+          <button class="btn btn-edit" onclick="openModalById(${v.sheetId})">修正</button>
+          <button class="btn btn-del" onclick="deleteVote(${v.sheetId})">削除</button>
+        </div>
+      </div>
+    `;
+  }).join("") || "<p style='color:#777;text-align:center;'>まだ読み取りデータがありません</p>";
+
+  // 実投票がある候補のみ集計し、同点時は同順位（タイ処理）を表示
   const stats = {};
   for (let i = 1; i <= MAX_CANDIDATES; i++) stats[i] = { id: i, firstCnt: 0, secondCnt: 0, pts: 0 };
   list.forEach(v => {
     if (stats[v.first]) { stats[v.first].firstCnt++; stats[v.first].pts += 2; }
     if (stats[v.second]) { stats[v.second].secondCnt++; stats[v.second].pts += 1; }
   });
-  const ranked = Object.values(stats).sort((a, b) => b.pts - a.pts || b.firstCnt - a.firstCnt);
-  document.getElementById("rankingPanel").innerHTML = `
+
+  const activeRanked = Object.values(stats)
+    .filter(r => r.pts > 0)
+    .sort((a, b) => b.pts - a.pts || b.firstCnt - a.firstCnt);
+
+  let currentRank = 1;
+  const rowsHtml = activeRanked.map((r, idx) => {
+    if (idx > 0) {
+      const prev = activeRanked[idx - 1];
+      if (r.pts !== prev.pts || r.firstCnt !== prev.firstCnt) {
+        currentRank = idx + 1;
+      }
+    }
+    return `<tr><td>${currentRank}位</td><td><b>${String(r.id).padStart(2, "0")} 番</b></td><td>${r.firstCnt}</td><td>${r.secondCnt}</td><td><b>${r.pts} pt</b></td></tr>`;
+  }).join("");
+
+  document.getElementById("rankingPanel").innerHTML = rowsHtml ? `
     <table>
       <thead><tr><th>順位</th><th>作品番号</th><th>1位票</th><th>2位票</th><th>総合点(2pt/1pt)</th></tr></thead>
-      <tbody>
-        ${ranked.map((r, i) => `
-          <tr><td>${i + 1}位</td><td><b>${String(r.id).padStart(2, "0")} 番</b></td><td>${r.firstCnt}</td><td>${r.secondCnt}</td><td><b>${r.pts} pt</b></td></tr>
-        `).join("")}
-      </tbody>
+      <tbody>${rowsHtml}</tbody>
     </table>
-  `;
+  ` : "<p style='color:#777;text-align:center;'>投票データが入ると順位が表示されます</p>";
 }
 
 function exportCSV() {
@@ -1343,12 +1614,47 @@ function exportCSV() {
   a.download = `vote_icr_results_${new Date().toISOString().slice(0,10)}.csv`;
   a.click();
 }
-</script>
 
-<script>
-  window.addEventListener("DOMContentLoaded", () => {
-    loadOnnxModel();
-  });
+function exportBackupJSON() {
+  const payload = {
+    version: 4,
+    exportedAt: new Date().toISOString(),
+    votes: votesDB
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `vote_backup_${new Date().toISOString().slice(0,19).replace(/[:T]/g, "-")}.json`;
+  a.click();
+}
+
+function importBackupJSON(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const parsed = JSON.parse(e.target.result);
+      if (!parsed.votes || typeof parsed.votes !== "object") {
+        throw new Error("バックアップ形式が不正です");
+      }
+      if (confirm(`バックアップから ${Object.keys(parsed.votes).length} 票を復元（現在のデータに統合）しますか？`)) {
+        Object.assign(votesDB, parsed.votes);
+        saveMetaDB();
+      }
+    } catch (err) {
+      alert("復元エラー: " + err.message);
+    } finally {
+      event.target.value = "";
+    }
+  };
+  reader.readAsText(file);
+}
+
+window.addEventListener("DOMContentLoaded", async () => {
+  await initImageDB();
+  loadOnnxModel();
+});
 </script>
 </body>
 </html>
