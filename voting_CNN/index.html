@@ -278,7 +278,8 @@ async function recognizeFourDigits(grayMat) {
     const bh = Math.round(WARP_H * DIGIT_BOX_H_RATIO * 0.80);
 
     const rect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), bw, bh);
-    let roi = null, bin = null, kernel = null, dilated = null, nonZero = null;
+    let roi = null, bin = null, kernel = null, dilated = null;
+    let contours = null, hierarchy = null;
     let digitCrop = null, resized = null, canvas28 = null, dstRoi = null;
     let singleData = null;
 
@@ -294,15 +295,38 @@ async function recognizeFourDigits(grayMat) {
       dilated = new cv.Mat();
       cv.dilate(bin, dilated, kernel);
 
-      // 文字領域のバウンディングボックスを取得（未記入・ノイズ除去）
-      nonZero = new cv.Mat();
-      cv.findNonZero(dilated, nonZero);
-      if (nonZero.rows < 25) {
+      // 非ゼロ画素数をカウント（未記入判定）
+      if (cv.countNonZero(dilated) < 25) {
         predictions.push({ digit: null, conf: 0, err: "未記入" });
         continue;
       }
 
-      const bound = cv.boundingRect(nonZero);
+      // 輪郭抽出から文字全体の外接矩形（バウンディングボックス）を計算
+      contours = new cv.MatVector();
+      hierarchy = new cv.Mat();
+      cv.findContours(dilated, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+      let minX = bw, minY = bh, maxX = 0, maxY = 0;
+      let validContour = false;
+      for (let c = 0; c < contours.size(); c++) {
+        const cnt = contours.get(c);
+        const r = cv.boundingRect(cnt);
+        cnt.delete();
+        // 極小のノイズ（6px未満）は無視
+        if (r.width * r.height < 6) continue;
+        validContour = true;
+        if (r.x < minX) minX = r.x;
+        if (r.y < minY) minY = r.y;
+        if (r.x + r.width > maxX) maxX = r.x + r.width;
+        if (r.y + r.height > maxY) maxY = r.y + r.height;
+      }
+
+      if (!validContour || maxX <= minX || maxY <= minY) {
+        predictions.push({ digit: null, conf: 0, err: "未記入" });
+        continue;
+      }
+
+      const bound = new cv.Rect(minX, minY, maxX - minX, maxY - minY);
       const scale = 20.0 / Math.max(bound.width, bound.height);
       const newW = Math.max(1, Math.round(bound.width * scale));
       const newH = Math.max(1, Math.round(bound.height * scale));
@@ -326,7 +350,8 @@ async function recognizeFourDigits(grayMat) {
       if (bin) bin.delete();
       if (kernel) kernel.delete();
       if (dilated) dilated.delete();
-      if (nonZero) nonZero.delete();
+      if (contours) contours.delete();
+      if (hierarchy) hierarchy.delete();
       if (digitCrop) digitCrop.delete();
       if (resized) resized.delete();
       if (canvas28) canvas28.delete();
