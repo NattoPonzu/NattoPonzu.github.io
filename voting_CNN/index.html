@@ -128,10 +128,10 @@ const REQUIRED_AGREE_FRAMES = 3;      // 3フレーム連続一致で確定
 const MAX_RETRY_ATTEMPTS = 6;
 const BLUR_SHARPNESS_THRESHOLD = 22.0;
 
-// 空欄・薄字判定の2段階閾値（背景ノイズ誤爆防止）
-const BLANK_MAX_PEAK_DIFF = 18.0;
-const INK_MIN_PEAK_DIFF = 24.0;
-const MIN_INK_PIXEL_COUNT = 25;
+// 空欄・薄字判定の2段階閾値（シャーペン・薄字対応版）
+const BLANK_MAX_PEAK_DIFF = 9.5;
+const INK_MIN_PEAK_DIFF = 12.5;
+const MIN_INK_PIXEL_COUNT = 16;
 
 const STORAGE_KEY_META = "ar_votes_meta_v4";
 let votesDB = JSON.parse(localStorage.getItem(STORAGE_KEY_META) || "{}");
@@ -977,7 +977,7 @@ function drawDigitConfidenceOverlays(canvas, invH, preds) {
 }
 
 // ==========================================
-// 仕切り線マスク＋背景差分＋Top-2マージンCNN推論
+// 仕切り線マスク＋背景差分＋Top-2マージンCNN推論（シャーペン対応）
 // ==========================================
 async function recognizeFourDigits(grayMat) {
   const predictions = [];
@@ -1032,8 +1032,9 @@ async function recognizeFourDigits(grayMat) {
 
       const inkMat = mt.track(new cv.Mat(bh, bw, cv.CV_8U));
       const inkData = inkMat.data;
-      const noiseFloor = Math.max(8.0, peakDiff * 0.28);
-      const scaleFactor = 255.0 / Math.max(10.0, peakDiff - noiseFloor);
+      // 薄い線でもしっかり白く浮かび上がるよう noiseFloor と scaleFactor を調整
+      const noiseFloor = Math.max(4.5, peakDiff * 0.25);
+      const scaleFactor = 255.0 / Math.max(7.0, peakDiff - noiseFloor);
       let activeInkCount = 0;
 
       for (let p = 0; p < totalPx; p++) {
@@ -1044,7 +1045,7 @@ async function recognizeFourDigits(grayMat) {
           const val = (d - noiseFloor) * scaleFactor;
           const clamped = val > 255 ? 255 : Math.round(val);
           inkData[p] = clamped;
-          if (clamped > 60) activeInkCount++;
+          if (clamped > 55) activeInkCount++;
         }
       }
 
@@ -1054,7 +1055,7 @@ async function recognizeFourDigits(grayMat) {
       }
 
       const binMat = mt.track(new cv.Mat());
-      cv.threshold(inkMat, binMat, 60, 255, cv.THRESH_BINARY);
+      cv.threshold(inkMat, binMat, 55, 255, cv.THRESH_BINARY);
       const kernel = mt.track(cv.Mat.ones(2, 2, cv.CV_8U));
       cv.dilate(binMat, binMat, kernel);
 
@@ -1075,7 +1076,7 @@ async function recognizeFourDigits(grayMat) {
         if (nearSide && spansFullHeight) continue;
 
         const area = r.width * r.height;
-        if (area < 20) continue;
+        if (area < 18) continue;
         rects.push(r);
         if (area > maxArea) maxArea = area;
       }
@@ -1140,7 +1141,7 @@ async function recognizeFourDigits(grayMat) {
           const idx = y * newW + x;
           let v = rData[idx] / normDiv;
           if (v > 1.0) v = 1.0;
-          v = Math.pow(v, 0.72);
+          v = Math.pow(v, 0.55); // 薄い鉛筆・シャーペン線を強調
           normArr[idx] = v;
           sumM += v;
           sumX += x * v;
