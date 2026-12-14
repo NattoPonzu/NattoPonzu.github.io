@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AR手書き数字投票リーダー（手持ちICR版9）</title>
+<title>AR手書き数字投票リーダー（手持ちICR版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
@@ -61,7 +61,7 @@
   <div class="camera-pane">
     <video id="videoInput" playsinline></video>
     <canvas id="outputCanvas"></canvas>
-    <div class="status-banner" id="statusBanner">CNNモデル読み込み中...</div>
+    <div class="status-banner" id="statusBanner">起動準備中...</div>
   </div>
   <div class="side-pane">
     <div class="tabs">
@@ -132,9 +132,8 @@ let isProcessing = false;
 let lastDetectTime = 0;
 let currentEditingSheet = null;
 let cvReady = false;
-let onnxSession = null;
 let jsOnnxRunner = null;
-let onnxLoading = false;
+let modelLoading = false;
 let openCvRequested = false;
 let dictionary, detectorParams, detector;
 const retryBuffer = {};
@@ -168,7 +167,7 @@ function playBeep(freq = 880, duration = 0.12) {
 }
 
 // ==========================================
-// WASM メモリ不足時のゼロ依存 Pure-JS ONNX 推論エンジン
+// WASM メモリゼロ・ゼロ依存 Pure-JS ONNX 推論エンジン
 // ==========================================
 function createPureJsOnnxRunner(arrayBuffer) {
   const bytes = new Uint8Array(arrayBuffer);
@@ -183,6 +182,20 @@ function createPureJsOnnxRunner(arrayBuffer) {
     }
     if (val > 0x7fffffffffffffffn) val -= 0x10000000000000000n;
     return [Number(val), pos];
+  }
+
+  function skipField(buf, pos, wire) {
+    if (wire === 0) {
+      const [, p2] = readVarint(buf, pos);
+      return p2;
+    }
+    if (wire === 1) return pos + 8;
+    if (wire === 2) {
+      const [len, p2] = readVarint(buf, pos);
+      return p2 + len;
+    }
+    if (wire === 5) return pos + 4;
+    return buf.length;
   }
 
   function decodeString(sub) {
@@ -229,10 +242,7 @@ function createPureJsOnnxRunner(arrayBuffer) {
         const [len, p2] = readVarint(sub, pos); pos = p2;
         rawBytes = sub.slice(pos, pos + len); pos += len;
       } else {
-        if (wire === 0) { const [, p2] = readVarint(sub, pos); pos = p2; }
-        else if (wire === 1) pos += 8;
-        else if (wire === 2) { const [len, p2] = readVarint(sub, pos); pos = p2 + len; }
-        else if (wire === 5) pos += 4;
+        pos = skipField(sub, pos, wire);
       }
     }
     let data = null;
@@ -254,7 +264,7 @@ function createPureJsOnnxRunner(arrayBuffer) {
   }
 
   function parseAttribute(sub) {
-    let pos = 0, name = "", f = 0, i = 0;
+    let pos = 0, name = "", f = 0, i = 0, t = null;
     const ints = [], floats = [];
     while (pos < sub.length) {
       const [tag, p1] = readVarint(sub, pos); pos = p1;
@@ -267,6 +277,9 @@ function createPureJsOnnxRunner(arrayBuffer) {
         f = view.getFloat32(0, true); pos += 4;
       } else if (field === 3) {
         const [v, p2] = readVarint(sub, pos); pos = p2; i = v;
+      } else if (field === 5) {
+        const [len, p2] = readVarint(sub, pos); pos = p2;
+        t = parseTensor(sub.subarray(pos, pos + len)); pos += len;
       } else if (field === 7) {
         if (wire === 2) {
           const [len, p2] = readVarint(sub, pos); pos = p2;
@@ -284,13 +297,10 @@ function createPureJsOnnxRunner(arrayBuffer) {
           while (pos < end) { const [v, p3] = readVarint(sub, pos); pos = p3; ints.push(v); }
         } else { const [v, p2] = readVarint(sub, pos); pos = p2; ints.push(v); }
       } else {
-        if (wire === 0) { const [, p2] = readVarint(sub, pos); pos = p2; }
-        else if (wire === 1) pos += 8;
-        else if (wire === 2) { const [len, p2] = readVarint(sub, pos); pos = p2 + len; }
-        else if (wire === 5) pos += 4;
+        pos = skipField(sub, pos, wire);
       }
     }
-    return { name, f, i, ints, floats };
+    return { name, f, i, t, ints, floats };
   }
 
   function parseNode(sub) {
@@ -307,19 +317,30 @@ function createPureJsOnnxRunner(arrayBuffer) {
         outputs.push(decodeString(sub.subarray(pos, pos + len))); pos += len;
       } else if (field === 4) {
         const [len, p2] = readVarint(sub, pos); pos = p2;
-        opType = decodeString(sub.subarray(pos, pos + len)); pos += len;
+        opType = decodeString(sub.subarray(pos, pos + len))); pos += len;
       } else if (field === 5) {
         const [len, p2] = readVarint(sub, pos); pos = p2;
         const a = parseAttribute(sub.subarray(pos, pos + len)); pos += len;
         attrs[a.name] = a;
       } else {
-        if (wire === 0) { const [, p2] = readVarint(sub, pos); pos = p2; }
-        else if (wire === 1) pos += 8;
-        else if (wire === 2) { const [len, p2] = readVarint(sub, pos); pos = p2 + len; }
-        else if (wire === 5) pos += 4;
+        pos = skipField(sub, pos, wire);
       }
     }
     return { opType, inputs, outputs, attrs };
+  }
+
+  function parseValueInfoName(vi) {
+    let vp = 0;
+    while (vp < vi.length) {
+      const [vt, vp1] = readVarint(vi, vp); vp = vp1;
+      const f = vt >> 3, w = vt & 7;
+      if (f === 1 && w === 2) {
+        const [nl, vp2] = readVarint(vi, vp);
+        return decodeString(vi.subarray(vp2, vp2 + nl));
+      }
+      vp = skipField(vi, vp, w);
+    }
+    return "";
   }
 
   function parseGraph(sub) {
@@ -338,29 +359,12 @@ function createPureJsOnnxRunner(arrayBuffer) {
         initializers[t.name] = { shape: t.dims, data: t.data };
       } else if (field === 11 && !inputName) {
         const [len, p2] = readVarint(sub, pos); pos = p2;
-        const vi = sub.subarray(pos, pos + len); pos += len;
-        let vp = 0;
-        while (vp < vi.length) {
-          const [vt, vp1] = readVarint(vi, vp); vp = vp1;
-          if ((vt >> 3) === 1) { const [nl, vp2] = readVarint(vi, vp); inputName = decodeString(vi.subarray(vp2, vp2 + nl)); break; }
-          else if ((vt & 7) === 2) { const [nl, vp2] = readVarint(vi, vp); vp = vp2 + nl; }
-          else if ((vt & 7) === 0) { const [, vp2] = readVarint(vi, vp); vp = vp2; }
-        }
+        inputName = parseValueInfoName(sub.subarray(pos, pos + len)); pos += len;
       } else if (field === 12 && !outputName) {
         const [len, p2] = readVarint(sub, pos); pos = p2;
-        const vi = sub.subarray(pos, pos + len); pos += len;
-        let vp = 0;
-        while (vp < vi.length) {
-          const [vt, vp1] = readVarint(vi, vp); vp = vp1;
-          if ((vt >> 3) === 1) { const [nl, vp2] = readVarint(vi, vp); outputName = decodeString(vi.subarray(vp2, vp2 + nl)); break; }
-          else if ((vt & 7) === 2) { const [nl, vp2] = readVarint(vi, vp); vp = vp2 + nl; }
-          else if ((vt & 7) === 0) { const [, vp2] = readVarint(vi, vp); vp = vp2; }
-        }
+        outputName = parseValueInfoName(sub.subarray(pos, pos + len)); pos += len;
       } else {
-        if (wire === 0) { const [, p2] = readVarint(sub, pos); pos = p2; }
-        else if (wire === 1) pos += 8;
-        else if (wire === 2) { const [len, p2] = readVarint(sub, pos); pos = p2 + len; }
-        else if (wire === 5) pos += 4;
+        pos = skipField(sub, pos, wire);
       }
     }
     return { nodes, initializers, inputName, outputName };
@@ -374,11 +378,12 @@ function createPureJsOnnxRunner(arrayBuffer) {
       const [len, p2] = readVarint(bytes, pos); pos = p2;
       graph = parseGraph(bytes.subarray(pos, pos + len)); pos += len;
     } else {
-      if (wire === 0) { const [, p2] = readVarint(bytes, pos); pos = p2; }
-      else if (wire === 1) pos += 8;
-      else if (wire === 2) { const [len, p2] = readVarint(bytes, pos); pos = p2 + len; }
-      else if (wire === 5) pos += 4;
+      pos = skipField(bytes, pos, wire);
     }
+  }
+
+  if (!graph || graph.nodes.length === 0) {
+    throw new Error("ONNXグラフの解析に失敗しました");
   }
 
   function opConv(X, W, B, attrs) {
@@ -509,6 +514,11 @@ function createPureJsOnnxRunner(arrayBuffer) {
         const out = new Float32Array(X.data.length);
         for (let i = 0; i < out.length; i++) out[i] = X.data[i] > 0 ? X.data[i] : 0;
         res = { shape: X.shape, data: out };
+      } else if (node.opType === "Dropout") {
+        res = X;
+      } else if (node.opType === "Constant" && node.attrs.value && node.attrs.value.t) {
+        const t = node.attrs.value.t;
+        res = { shape: t.dims, data: t.data };
       } else if (node.opType === "MaxPool") {
         res = opMaxPool(X, node.attrs);
       } else if (node.opType === "Add") {
@@ -551,6 +561,8 @@ function createPureJsOnnxRunner(arrayBuffer) {
         } else {
           res = mm;
         }
+      } else {
+        throw new Error("未対応ONNX演算: " + node.opType);
       }
       if (res) env[node.outputs[0]] = res;
     }
@@ -560,7 +572,7 @@ function createPureJsOnnxRunner(arrayBuffer) {
 }
 
 // ==========================================
-// 1. CNNモデルを最優先ロード -> 2. 完了後に OpenCV.js をロード
+// 1. CNNモデルをJSで即座に構築 -> 2. OpenCV.js を単独ロード
 // ==========================================
 function loadOpenCvScript() {
   if (openCvRequested) return;
@@ -598,34 +610,19 @@ function loadOpenCvScript() {
 }
 
 async function loadOnnxModel() {
-  if (onnxLoading || onnxSession || jsOnnxRunner) return;
-  onnxLoading = true;
+  if (modelLoading || jsOnnxRunner) return;
+  modelLoading = true;
   try {
+    document.getElementById("statusBanner").textContent = "CNNモデル取得中...";
     const resp = await fetch("./mnist-12.onnx");
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const modelBuffer = await resp.arrayBuffer();
 
-    if (typeof ort !== "undefined") {
-      try {
-        ort.env.wasm.wasmPaths = new URL("./", window.location.href).href;
-        ort.env.wasm.numThreads = 1;
-        ort.env.wasm.proxy = false;
+    document.getElementById("statusBanner").textContent = "CNNモデル構築中...";
+    jsOnnxRunner = createPureJsOnnxRunner(modelBuffer);
 
-        onnxSession = await ort.InferenceSession.create(new Uint8Array(modelBuffer), {
-          executionProviders: ["wasm"],
-          enableCpuMemArena: false,
-          enableMemPattern: false,
-          executionMode: "sequential",
-          graphOptimizationLevel: "basic"
-        });
-      } catch (wasmErr) {
-        console.warn("WASM版ONNXをスキップし、軽量JS推論へ自動切替します:", wasmErr);
-        onnxSession = null;
-        jsOnnxRunner = createPureJsOnnxRunner(modelBuffer);
-      }
-    } else {
-      jsOnnxRunner = createPureJsOnnxRunner(modelBuffer);
-    }
+    // 推論テストを1回実行して正常動作を確認
+    jsOnnxRunner(new Float32Array(784));
 
     loadOpenCvScript();
   } catch (err) {
@@ -678,7 +675,7 @@ async function processFrame() {
         const ctx = canvas.getContext("2d");
         ctx.drawImage(video, 0, 0, vw, vh);
 
-        if (!isPaused && cvReady && (onnxSession || jsOnnxRunner)) {
+        if (!isPaused && cvReady && jsOnnxRunner) {
           const scale = vw > 1280 ? (1280 / vw) : 1.0;
           procCanvas.width = Math.round(vw * scale);
           procCanvas.height = Math.round(vh * scale);
@@ -796,11 +793,562 @@ function drawDigitConfidenceOverlays(canvas, invH, preds) {
 // ==========================================
 async function recognizeFourDigits(grayMat) {
   const predictions = [];
-  const inputName = onnxSession ? onnxSession.inputNames[0] : null;
-  const outputName = onnxSession ? onnxSession.outputNames[0] : null;
 
   for (let i = 0; i < 4; i++) {
     const cx = WARP_W * DIGIT_BOX_X_RATIOS[i];
     const cy = WARP_H * DIGIT_BOX_Y_RATIOS[i];
     const bw = Math.round(WARP_W * DIGIT_BOX_W_RATIO * 0.88);
-    const bh
+    const bh = Math.round(WARP_H * DIGIT_BOX_H_RATIO * 0.88);
+
+    const rect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), bw, bh);
+    let roi = null, roiCont = null, bgBlur = null, inkMat = null, binMat = null, kernel = null;
+    let contours = null, hierarchy = null;
+    let digitCrop = null, dilKernel = null, resized = null;
+    let singleData = null;
+
+    try {
+      roi = grayMat.roi(rect);
+      roiCont = roi.clone();
+
+      bgBlur = new cv.Mat();
+      cv.GaussianBlur(roiCont, bgBlur, new cv.Size(25, 25), 0);
+
+      const totalPx = bw * bh;
+      const srcData = roiCont.data;
+      const bgData = bgBlur.data;
+      const diffs = new Float32Array(totalPx);
+
+      for (let p = 0; p < totalPx; p++) {
+        const d = bgData[p] - srcData[p];
+        diffs[p] = d > 0 ? d : 0;
+      }
+
+      const sortedDiffs = Array.from(diffs).sort((a, b) => a - b);
+      const peakDiff = sortedDiffs[Math.floor(totalPx * 0.995)];
+
+      if (peakDiff < BLANK_MAX_PEAK_DIFF) {
+        predictions.push({ digit: null, conf: 1.0, isBlank: true, err: "未記入" });
+        continue;
+      }
+      if (peakDiff < INK_MIN_PEAK_DIFF) {
+        predictions.push({ digit: null, conf: 0.0, isBlank: false, err: "薄字または未記入" });
+        continue;
+      }
+
+      inkMat = new cv.Mat(bh, bw, cv.CV_8U);
+      const inkData = inkMat.data;
+      const noiseFloor = Math.max(3.8, peakDiff * 0.24);
+      const scaleFactor = 255.0 / Math.max(6.0, peakDiff - noiseFloor);
+
+      for (let p = 0; p < totalPx; p++) {
+        const d = diffs[p];
+        if (d <= noiseFloor) {
+          inkData[p] = 0;
+        } else {
+          const val = (d - noiseFloor) * scaleFactor;
+          inkData[p] = val > 255 ? 255 : Math.round(val);
+        }
+      }
+
+      binMat = new cv.Mat();
+      cv.threshold(inkMat, binMat, 55, 255, cv.THRESH_BINARY);
+      kernel = cv.Mat.ones(2, 2, cv.CV_8U);
+      cv.dilate(binMat, binMat, kernel);
+
+      contours = new cv.MatVector();
+      hierarchy = new cv.Mat();
+      cv.findContours(binMat, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+      const rects = [];
+      let maxArea = 0;
+      for (let c = 0; c < contours.size(); c++) {
+        const cnt = contours.get(c);
+        const r = cv.boundingRect(cnt);
+        cnt.delete();
+        const touchesEdge = (r.x <= 2 || r.y <= 2 || r.x + r.width >= bw - 2 || r.y + r.height >= bh - 2);
+        const isThinBorder = touchesEdge && (r.width > bw * 0.65 || r.height > bh * 0.65);
+        if (isThinBorder) continue;
+
+        const area = r.width * r.height;
+        if (area < 18) continue;
+        rects.push(r);
+        if (area > maxArea) maxArea = area;
+      }
+
+      let minX = bw, minY = bh, maxX = 0, maxY = 0;
+      let valid = false;
+      for (const r of rects) {
+        if (r.width * r.height < maxArea * 0.08) continue;
+        valid = true;
+        if (r.x < minX) minX = r.x;
+        if (r.y < minY) minY = r.y;
+        if (r.x + r.width > maxX) maxX = r.x + r.width;
+        if (r.y + r.height > maxY) maxY = r.y + r.height;
+      }
+
+      if (!valid || maxX <= minX || maxY <= minY) {
+        predictions.push({ digit: null, conf: 1.0, isBlank: true, err: "未記入" });
+        continue;
+      }
+
+      const bound = new cv.Rect(minX, minY, maxX - minX, maxY - minY);
+      digitCrop = inkMat.roi(bound).clone();
+
+      const cropPx = bound.width * bound.height;
+      let fgCount = 0;
+      const cData = digitCrop.data;
+      for (let p = 0; p < cropPx; p++) {
+        if (cData[p] > 50) fgCount++;
+      }
+      const fgRatio = fgCount / cropPx;
+
+      const maxDim = Math.max(bound.width, bound.height);
+      if (fgRatio < 0.28) {
+        const kSize = maxDim >= 36 ? 3 : 2;
+        dilKernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(kSize, kSize));
+        cv.dilate(digitCrop, digitCrop, dilKernel);
+      }
+
+      const scale = 20.0 / maxDim;
+      const newW = Math.max(1, Math.round(bound.width * scale));
+      const newH = Math.max(1, Math.round(bound.height * scale));
+
+      resized = new cv.Mat();
+      cv.resize(digitCrop, resized, new cv.Size(newW, newH), 0, 0, cv.INTER_AREA);
+
+      const rData = resized.data;
+      const rLen = newW * newH;
+      const nonZeroVals = [];
+      for (let p = 0; p < rLen; p++) {
+        if (rData[p] > 10) nonZeroVals.push(rData[p]);
+      }
+      nonZeroVals.sort((a, b) => a - b);
+      const refHigh = nonZeroVals.length > 0
+        ? nonZeroVals[Math.floor(nonZeroVals.length * 0.80)]
+        : 255;
+      const normDiv = Math.max(60, refHigh);
+
+      let sumM = 0, sumX = 0, sumY = 0;
+      const normArr = new Float32Array(rLen);
+      for (let y = 0; y < newH; y++) {
+        for (let x = 0; x < newW; x++) {
+          const idx = y * newW + x;
+          let v = rData[idx] / normDiv;
+          if (v > 1.0) v = 1.0;
+          v = Math.pow(v, 0.72);
+          normArr[idx] = v;
+          sumM += v;
+          sumX += x * v;
+          sumY += y * v;
+        }
+      }
+      const comX = sumM > 0 ? (sumX / sumM) : (newW / 2);
+      const comY = sumM > 0 ? (sumY / sumM) : (newH / 2);
+
+      let offX = Math.round(13.5 - comX);
+      let offY = Math.round(13.5 - comY);
+      offX = Math.max(1, Math.min(27 - newW, offX));
+      offY = Math.max(1, Math.min(27 - newH, offY));
+
+      singleData = new Float32Array(784);
+      for (let y = 0; y < newH; y++) {
+        for (let x = 0; x < newW; x++) {
+          singleData[(offY + y) * 28 + (offX + x)] = normArr[y * newW + x];
+        }
+      }
+    } finally {
+      if (roi) roi.delete();
+      if (roiCont) roiCont.delete();
+      if (bgBlur) bgBlur.delete();
+      if (inkMat) inkMat.delete();
+      if (binMat) binMat.delete();
+      if (kernel) kernel.delete();
+      if (contours) contours.delete();
+      if (hierarchy) hierarchy.delete();
+      if (digitCrop) digitCrop.delete();
+      if (dilKernel) dilKernel.delete();
+      if (resized) resized.delete();
+    }
+
+    const logits = Array.from(jsOnnxRunner(singleData));
+
+    const maxLogit = Math.max(...logits);
+    const exps = logits.map(v => Math.exp(v - maxLogit));
+    const sumExp = exps.reduce((a, b) => a + b, 0);
+    const probs = exps.map(v => v / sumExp);
+
+    let bestDigit = 0;
+    let bestProb = probs[0];
+    for (let d = 1; d < 10; d++) {
+      if (probs[d] > bestProb) {
+        bestProb = probs[d];
+        bestDigit = d;
+      }
+    }
+
+    const pct = Math.round(bestProb * 100);
+    if (bestProb < MIN_ACCEPT_CONFIDENCE) {
+      predictions.push({
+        digit: bestDigit,
+        conf: bestProb,
+        isBlank: false,
+        err: `判別困難(${bestDigit}?:${pct}%)`
+      });
+    } else {
+      predictions.push({ digit: bestDigit, conf: bestProb, isBlank: false, err: null });
+    }
+  }
+  return predictions;
+}
+
+function resolveTwoDigitField(tensPred, onesPred, label) {
+  const errors = [];
+  let value = null;
+  let fieldConf = 0;
+
+  if (tensPred.digit !== null && onesPred.digit !== null) {
+    value = tensPred.digit * 10 + onesPred.digit;
+    fieldConf = Math.min(tensPred.conf, onesPred.conf);
+    if (tensPred.err) errors.push(`${label}(10): ${tensPred.err}`);
+    if (onesPred.err) errors.push(`${label}(1): ${onesPred.err}`);
+  } else if (tensPred.isBlank && onesPred.digit !== null && onesPred.digit >= 1) {
+    value = onesPred.digit;
+    fieldConf = onesPred.conf;
+    if (onesPred.err) errors.push(`${label}(1): ${onesPred.err}`);
+  } else if (tensPred.isBlank && onesPred.isBlank) {
+    errors.push(`${label}: 未記入`);
+  } else {
+    if (tensPred.digit === null) errors.push(`${label}(10): ${tensPred.err}`);
+    if (onesPred.digit === null) errors.push(`${label}(1): ${onesPred.err}`);
+  }
+
+  if (value !== null && (value < 1 || value > MAX_CANDIDATES)) {
+    errors.push(`${label}範囲外(${String(value).padStart(2, "0")})`);
+  }
+
+  return { value, conf: fieldConf, errors };
+}
+
+function computeSharpness(grayMat) {
+  const checkRect = new cv.Rect(Math.round(WARP_W * 0.22), Math.round(WARP_H * 0.04), Math.round(WARP_W * 0.56), Math.round(WARP_H * 0.14));
+  let roi = grayMat.roi(checkRect);
+  let lap = new cv.Mat(), mean = new cv.Mat(), stddev = new cv.Mat();
+  cv.Laplacian(roi, lap, cv.CV_64F);
+  cv.meanStdDev(lap, mean, stddev);
+  const sd = stddev.doubleAt(0, 0);
+  roi.delete(); lap.delete(); mean.delete(); stddev.delete();
+  return sd * sd;
+}
+
+function buildAnnotatedWarpedDataUrl(warpedMat, preds) {
+  const tmpCanvas = document.createElement("canvas");
+  cv.imshow(tmpCanvas, warpedMat);
+  const identityH = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  drawDigitConfidenceOverlays(tmpCanvas, identityH, preds);
+  return tmpCanvas.toDataURL("image/jpeg", 0.75);
+}
+
+async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
+  let src = cv.imread(smallCanvas);
+  let rgb = new cv.Mat();
+  let corners = new cv.MatVector();
+  let ids = new cv.Mat();
+  let rejected = new cv.MatVector();
+
+  try {
+    cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
+    detector.detectMarkers(rgb, corners, ids, rejected);
+
+    const sheetGroups = {};
+    if (ids.rows > 0) {
+      for (let i = 0; i < ids.rows; i++) {
+        const sheetId = ids.intAt(i, 0);
+        const cMat = corners.get(i);
+        const v0 = { x: cMat.floatAt(0, 0), y: cMat.floatAt(0, 1) };
+        const v1 = { x: cMat.floatAt(0, 2), y: cMat.floatAt(0, 3) };
+        const v2 = { x: cMat.floatAt(0, 4), y: cMat.floatAt(0, 5) };
+        const v3 = { x: cMat.floatAt(0, 6), y: cMat.floatAt(0, 7) };
+        cMat.delete();
+        const center = { x: (v0.x + v1.x + v2.x + v3.x) / 4, y: (v0.y + v1.y + v2.y + v3.y) / 4 };
+        const mObj = { sheetId, v0, v1, v2, v3, center };
+        if (!sheetGroups[sheetId]) sheetGroups[sheetId] = [];
+        sheetGroups[sheetId].push(mObj);
+      }
+    }
+
+    const now = performance.now();
+    for (const key of Object.keys(retryBuffer)) {
+      if (now - retryBuffer[key].lastSeen > 1500) delete retryBuffer[key];
+    }
+
+    let detectedCount = 0;
+
+    for (const [sheetIdStr, markers] of Object.entries(sheetGroups)) {
+      if (markers.length !== 4) continue;
+      const sheetId = parseInt(sheetIdStr, 10);
+      const orderedPts = sortFourCornersByOrientation(markers);
+      if (!orderedPts) continue;
+
+      const dispPts = orderedPts.map(p => ({ x: p.x * displayScale, y: p.y * displayScale }));
+      detectedCount++;
+
+      const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
+      const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
+      let dispSrcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        dispPts[0].x, dispPts[0].y, dispPts[1].x, dispPts[1].y,
+        dispPts[2].x, dispPts[2].y, dispPts[3].x, dispPts[3].y
+      ]);
+      let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        mOffX, mOffY, WARP_W - mOffX, mOffY, WARP_W - mOffX, WARP_H - mOffY, mOffX, WARP_H - mOffY
+      ]);
+      let invM = cv.getPerspectiveTransform(dstTri, dispSrcTri);
+      const invH = [
+        invM.doubleAt(0, 0), invM.doubleAt(0, 1), invM.doubleAt(0, 2),
+        invM.doubleAt(1, 0), invM.doubleAt(1, 1), invM.doubleAt(1, 2),
+        invM.doubleAt(2, 0), invM.doubleAt(2, 1), invM.doubleAt(2, 2)
+      ];
+      dispSrcTri.delete();
+      invM.delete();
+
+      if (votesDB[sheetId]) {
+        drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} 済`);
+        if (lastOverlayCache[sheetId]) {
+          drawDigitConfidenceOverlays(displayCanvas, invH, lastOverlayCache[sheetId]);
+        }
+        dstTri.delete();
+        delete retryBuffer[sheetId];
+        continue;
+      }
+
+      let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        orderedPts[0].x, orderedPts[0].y, orderedPts[1].x, orderedPts[1].y,
+        orderedPts[2].x, orderedPts[2].y, orderedPts[3].x, orderedPts[3].y
+      ]);
+      let M = cv.getPerspectiveTransform(srcTri, dstTri);
+      let warped = new cv.Mat();
+      cv.warpPerspective(rgb, warped, M, new cv.Size(WARP_W, WARP_H));
+
+      let gray = new cv.Mat();
+      cv.cvtColor(warped, gray, cv.COLOR_RGB2GRAY);
+      srcTri.delete(); dstTri.delete(); M.delete();
+
+      if (computeSharpness(gray) < BLUR_SHARPNESS_THRESHOLD) {
+        drawQuad(displayCanvas, dispPts, "#ffab40", `ID:${sheetId} ピント調整中`);
+        warped.delete(); gray.delete();
+        continue;
+      }
+
+      let preds;
+      try {
+        preds = await recognizeFourDigits(gray);
+      } finally {
+        gray.delete();
+      }
+
+      lastOverlayCache[sheetId] = preds;
+      drawDigitConfidenceOverlays(displayCanvas, invH, preds);
+
+      const res1 = resolveTwoDigitField(preds[0], preds[1], "1位");
+      const res2 = resolveTwoDigitField(preds[2], preds[3], "2位");
+
+      const first = res1.value;
+      const second = res2.value;
+      const errors = [...res1.errors, ...res2.errors];
+      if (first !== null && second !== null && first === second) {
+        errors.push(`1位・2位重複(${String(first).padStart(2, "0")})`);
+      }
+
+      const errorStr = errors.length > 0 ? errors.join(" / ") : null;
+      const minConf = Math.min(res1.conf, res2.conf);
+
+      if (!retryBuffer[sheetId]) {
+        retryBuffer[sheetId] = {
+          attempts: 0,
+          lastSig: null,
+          agreeCount: 0,
+          bestScore: -1,
+          bestCandidate: null,
+          lastSeen: now
+        };
+      }
+      const rb = retryBuffer[sheetId];
+      rb.attempts++;
+      rb.lastSeen = now;
+
+      const sig = `${first}_${second}`;
+      if (!errorStr) {
+        if (rb.lastSig === sig) {
+          rb.agreeCount++;
+        } else {
+          rb.lastSig = sig;
+          rb.agreeCount = 1;
+        }
+        if (minConf > rb.bestScore) {
+          rb.bestScore = minConf;
+          rb.bestCandidate = { first, second, preds, imgDataUrl: buildAnnotatedWarpedDataUrl(warped, preds) };
+        }
+      } else {
+        rb.lastSig = null;
+        rb.agreeCount = 0;
+      }
+
+      if (!errorStr && rb.agreeCount >= REQUIRED_AGREE_FRAMES) {
+        const imgDataUrl = buildAnnotatedWarpedDataUrl(warped, preds);
+        warped.delete();
+        delete retryBuffer[sheetId];
+
+        drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} [${String(first).padStart(2,"0")} / ${String(second).padStart(2,"0")}]`);
+        votesDB[sheetId] = { sheetId, first, second, imgDataUrl, time: new Date().toLocaleTimeString() };
+        saveDB();
+        playBeep(1046, 0.12);
+        continue;
+      }
+
+      if (rb.attempts < MAX_RETRY_ATTEMPTS) {
+        warped.delete();
+        drawQuad(displayCanvas, dispPts, "#38bdf8", `ID:${sheetId} 読み取り中 (${rb.attempts}/${MAX_RETRY_ATTEMPTS})`);
+        continue;
+      }
+
+      const fallbackImg = buildAnnotatedWarpedDataUrl(warped, preds);
+      warped.delete();
+      delete retryBuffer[sheetId];
+
+      if (rb.bestCandidate) {
+        const { first: bf, second: bs, preds: bPreds, imgDataUrl: bImg } = rb.bestCandidate;
+        lastOverlayCache[sheetId] = bPreds;
+        drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} [${String(bf).padStart(2,"0")} / ${String(bs).padStart(2,"0")}]`);
+        votesDB[sheetId] = { sheetId, first: bf, second: bs, imgDataUrl: bImg, time: new Date().toLocaleTimeString() };
+        saveDB();
+        playBeep(1046, 0.12);
+      } else {
+        drawQuad(displayCanvas, dispPts, "#ff5252", `ID:${sheetId} 要確認`);
+        playBeep(330, 0.25);
+        openModal({ sheetId, first, second, imgDataUrl: fallbackImg, error: errorStr });
+        break;
+      }
+    }
+
+    document.getElementById("statusBanner").textContent =
+      detectedCount > 0 ? `${detectedCount} 枚読み取り中...` : "手書き投票用紙をカメラに映してください";
+  } finally {
+    src.delete(); rgb.delete(); corners.delete(); ids.delete(); rejected.delete();
+  }
+}
+
+function drawQuad(canvas, pts, color, label) {
+  const ctx = canvas.getContext("2d");
+  ctx.strokeStyle = color; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+  pts.slice(1).forEach(p => ctx.lineTo(p.x, p.y));
+  ctx.closePath(); ctx.stroke();
+  ctx.fillStyle = color; ctx.font = "bold 26px sans-serif";
+  ctx.fillText(label, pts[0].x, pts[0].y - 12);
+}
+
+function openModal(data) {
+  isPaused = true;
+  currentEditingSheet = data;
+  document.getElementById("modalTitle").textContent = `Sheet ID: ${String(data.sheetId).padStart(3, "0")} の確認・修正`;
+  document.getElementById("modalPreviewImg").src = data.imgDataUrl || "";
+  const errBox = document.getElementById("modalErrorBox");
+  if (data.error) { errBox.style.display = "block"; errBox.textContent = "検出エラー: " + data.error; }
+  else { errBox.style.display = "none"; }
+  document.getElementById("selectFirst").value = (data.first >= 1 && data.first <= MAX_CANDIDATES) ? data.first : "";
+  document.getElementById("selectSecond").value = (data.second >= 1 && data.second <= MAX_CANDIDATES) ? data.second : "";
+  document.getElementById("editModal").style.display = "flex";
+}
+
+function closeModal() {
+  document.getElementById("editModal").style.display = "none";
+  currentEditingSheet = null;
+  isPaused = false;
+}
+
+function saveModalVote() {
+  const f = parseInt(document.getElementById("selectFirst").value, 10);
+  const s = parseInt(document.getElementById("selectSecond").value, 10);
+  if (!f || !s) { alert("1位と2位の両方を選択してください。"); return; }
+  if (f === s) { alert("1位と2位に同じ作品は選べません。"); return; }
+  const id = currentEditingSheet.sheetId;
+  votesDB[id] = { sheetId: id, first: f, second: s, imgDataUrl: currentEditingSheet.imgDataUrl, time: new Date().toLocaleTimeString() + " (修正済)" };
+  saveDB();
+  closeModal();
+}
+
+function deleteVote(sheetId) {
+  if (confirm(`Sheet ID: ${sheetId} のデータを削除しますか？`)) {
+    delete votesDB[sheetId];
+    delete lastOverlayCache[sheetId];
+    saveDB();
+  }
+}
+
+function saveDB() {
+  localStorage.setItem("ar_votes_icr_v3", JSON.stringify(votesDB));
+  renderSidePanels();
+}
+
+function switchTab(tab) {
+  document.querySelectorAll(".tab").forEach((el, idx) => {
+    el.classList.toggle("active", (tab === "history" && idx === 0) || (tab === "ranking" && idx === 1));
+  });
+  document.getElementById("historyPanel").style.display = tab === "history" ? "block" : "none";
+  document.getElementById("rankingPanel").style.display = tab === "ranking" ? "block" : "none";
+}
+
+function renderSidePanels() {
+  const list = Object.values(votesDB).sort((a, b) => b.sheetId - a.sheetId);
+  document.getElementById("countBadge").textContent = `集計済: ${list.length} 票`;
+  document.getElementById("historyPanel").innerHTML = list.map(v => `
+    <div class="vote-item">
+      <img src="${v.imgDataUrl}" alt="sheet">
+      <div class="vote-info">
+        <div><strong>ID: ${String(v.sheetId).padStart(3, "0")}</strong> <span style="font-size:11px;color:#888;">${v.time}</span></div>
+        <div style="margin-top:4px;">1位: <b>${String(v.first).padStart(2, "0")}番</b> ／ 2位: <b>${String(v.second).padStart(2, "0")}番</b></div>
+      </div>
+      <div>
+        <button class="btn btn-edit" onclick='openModal(${JSON.stringify({sheetId: v.sheetId, first: v.first, second: v.second, imgDataUrl: v.imgDataUrl, error: null})})'>修正</button>
+        <button class="btn btn-del" onclick="deleteVote(${v.sheetId})">削除</button>
+      </div>
+    </div>
+  `).join("") || "<p style='color:#777;text-align:center;'>まだ読み取りデータがありません</p>";
+
+  const stats = {};
+  for (let i = 1; i <= MAX_CANDIDATES; i++) stats[i] = { id: i, firstCnt: 0, secondCnt: 0, pts: 0 };
+  list.forEach(v => {
+    if (stats[v.first]) { stats[v.first].firstCnt++; stats[v.first].pts += 2; }
+    if (stats[v.second]) { stats[v.second].secondCnt++; stats[v.second].pts += 1; }
+  });
+  const ranked = Object.values(stats).sort((a, b) => b.pts - a.pts || b.firstCnt - a.firstCnt);
+  document.getElementById("rankingPanel").innerHTML = `
+    <table>
+      <thead><tr><th>順位</th><th>作品番号</th><th>1位票</th><th>2位票</th><th>総合点(2pt/1pt)</th></tr></thead>
+      <tbody>
+        ${ranked.map((r, i) => `
+          <tr><td>${i + 1}位</td><td><b>${String(r.id).padStart(2, "0")} 番</b></td><td>${r.firstCnt}</td><td>${r.secondCnt}</td><td><b>${r.pts} pt</b></td></tr>
+        `).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+function exportCSV() {
+  const list = Object.values(votesDB).sort((a, b) => a.sheetId - b.sheetId);
+  let csv = "\uFEFFSheetID,1位作品番号,2位作品番号,読み取り時刻\n";
+  list.forEach(v => { csv += `${v.sheetId},${v.first},${v.second},"${v.time}"\n`; });
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `vote_icr_results_${new Date().toISOString().slice(0,10)}.csv`;
+  a.click();
+}
+</script>
+
+<script>
+  window.addEventListener("DOMContentLoaded", () => {
+    loadOnnxModel();
+  });
+</script>
+</body>
+</html>
