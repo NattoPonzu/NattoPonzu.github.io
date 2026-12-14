@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ARマークシート投票リーダー（コンパクト枠・テカリ耐性版）</title>
+<title>ARマークシート投票リーダー（4面付け・テカリ耐性版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
@@ -98,21 +98,21 @@
 
 <script>
 // ==========================================
-// 定数・座標設定（ARvoting.py コンパクト版と完全同期）
+// 定数・座標設定（ARvoting.py 4面付け版と完全同期）
 // ==========================================
 const MAX_CANDIDATES = 40;
 const WARP_W = 500;
-const WARP_H = 710;
-const MARKER_CENTER_X_RATIO = 220 / 1748;
-const MARKER_CENTER_Y_RATIO = 220 / 2480;
+const WARP_H = 707; // A6比率 (1240 : 1754)
+// A6版のマーカー中心比率: (70 + 220/2) = 180
+const MARKER_CENTER_X_RATIO = 180 / 1240;
+const MARKER_CENTER_Y_RATIO = 180 / 1754;
 
-const COL_X_RATIOS = [0.24, 0.38, 0.62, 0.76];
-const ROW_Y_RATIOS = Array.from({length: 10}, (_, i) => 0.32 + i * 0.055);
-// コンパクト枠サイズ（Python側 BOX_W_RATIO=0.052, BOX_H_RATIO=0.022 と一致）
-const BOX_W_RATIO = 0.052;
-const BOX_H_RATIO = 0.022;
+const COL_X_RATIOS = [0.23, 0.36, 0.64, 0.77];
+const ROW_Y_RATIOS = Array.from({length: 10}, (_, i) => 0.35 + i * 0.049);
+const BOX_W_RATIO = 0.068;
+const BOX_H_RATIO = 0.025;
 
-let votesDB = JSON.parse(localStorage.getItem("ar_votes_db_v3") || "{}");
+let votesDB = JSON.parse(localStorage.getItem("ar_votes_db_v4") || "{}");
 let isPaused = false;
 let currentEditingSheet = null;
 let cvReady = false;
@@ -159,7 +159,6 @@ async function startCamera() {
     video.srcObject = stream;
     await video.play();
 
-    // 4x4辞書を使用（Python側 DICT_4X4_250 と一致）
     dictionary = cv.getPredefinedDictionary(cv.DICT_4X4_250);
     detectorParams = new cv.aruco_DetectorParameters();
     let refineParams = new cv.aruco_RefineParameters(10, 3, true);
@@ -185,7 +184,6 @@ function processFrame() {
   requestAnimationFrame(processFrame);
 }
 
-// 4つの同一IDマーカーを、マーカー自身の頂点向きから「左上・右上・右下・左下」に並べ替える
 function sortFourCornersByOrientation(markers) {
   let ux = 0, uy = 0, vx = 0, vy = 0;
   let gx = 0, gy = 0;
@@ -199,7 +197,7 @@ function sortFourCornersByOrientation(markers) {
   });
   gx /= 4; gy /= 4;
 
-  const ordered = [null, null, null, null]; // 0:TL, 1:TR, 2:BR, 3:BL
+  const ordered = [null, null, null, null];
   for (const m of markers) {
     const dx = m.center.x - gx;
     const dy = m.center.y - gy;
@@ -321,7 +319,7 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
 
   let M = cv.getPerspectiveTransform(srcTri, dstTri);
 
-  // 【重なり防壁①】他用紙のARマーカーが、この用紙の内側領域に入り込んでいないか判定
+  // 【重なり防壁①】他用紙のARマーカー侵入チェック
   if (otherMarkers.length > 0) {
     const flatCoords = [];
     otherMarkers.forEach(m => { flatCoords.push(m.center.x, m.center.y); });
@@ -348,12 +346,7 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   let warped = new cv.Mat();
   cv.warpPerspective(rgbMat, warped, M, new cv.Size(WARP_W, WARP_H));
 
-  // ==========================================================
   // 【照明テカリ・影・ノイズ耐性パイプライン】
-  // 1. ガウシアンぼかしで紙のザラつきを平滑化
-  // 2. 適応的二値化（C=5）で照明反射により白っぽく光った黒鉛も拾う
-  // 3. モルフォロジー開処理（3x3楕円）で枠内の細い印刷数字だけを除去
-  // ==========================================================
   let gray = new cv.Mat();
   let blur = new cv.Mat();
   let threshAdapt = new cv.Mat();
@@ -366,8 +359,8 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   let kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(3, 3));
   cv.morphologyEx(threshAdapt, cleanThresh, cv.MORPH_OPEN, kernel);
 
-  // 【重なり防壁②】白地チェックゾーン（下部余白）に別の紙の縁や影が乗っていないか
-  const blankRect = new cv.Rect(Math.round(WARP_W * 0.25), Math.round(WARP_H * 0.87), Math.round(WARP_W * 0.50), Math.round(WARP_H * 0.05));
+  // 【重なり防壁②】白地チェックゾーン（下部余白）
+  const blankRect = new cv.Rect(Math.round(WARP_W * 0.25), Math.round(WARP_H * 0.85), Math.round(WARP_W * 0.50), Math.round(WARP_H * 0.05));
   let blankRoi = cleanThresh.roi(blankRect);
   const blankNoiseRatio = cv.countNonZero(blankRoi) / (blankRect.width * blankRect.height);
   blankRoi.delete();
@@ -378,7 +371,7 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
     return { overlapped: true, warpedMat: warped };
   }
 
-  // 4列それぞれの塗りつぶし率を計算（コンパクト枠の内側72%をサンプリング）
+  // 4列それぞれの塗りつぶし率を計算
   const colScores = [[], [], [], []];
   for (let c = 0; c < 4; c++) {
     const maxRow = (c === 0 || c === 2) ? 5 : 10;
@@ -430,13 +423,11 @@ function judgeDigit(scores, allowBlankAsZero) {
   const top = sorted[0];
   const second = sorted[1];
 
-  // 照明テカリで薄くなった鉛筆マークも拾えるよう 0.18 に設定
   if (top.score < 0.18) {
     if (allowBlankAsZero) return { digit: 0, err: null };
     return { digit: null, err: "未記入または薄塗り" };
   }
 
-  // 2番目に濃い枠も「0.18以上」かつ「1番目の60%以上の濃さがある」時だけ複数マーク疑いとする
   if (second.score >= 0.18 && second.score >= top.score * 0.60) {
     return { digit: top.digit, err: `複数マーク疑い(${top.digit}と${second.digit})` };
   }
@@ -513,7 +504,7 @@ function deleteVote(sheetId) {
 }
 
 function saveDB() {
-  localStorage.setItem("ar_votes_db_v3", JSON.stringify(votesDB));
+  localStorage.setItem("ar_votes_db_v4", JSON.stringify(votesDB));
   renderSidePanels();
 }
 
