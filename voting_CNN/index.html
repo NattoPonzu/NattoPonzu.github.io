@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AR手書き数字投票リーダー（CNN / ICR連枠版）</title>
+<title>AR手書き数字投票リーダー（CNN / 縮小連枠版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
@@ -49,7 +49,7 @@
 <body>
 
 <header>
-  <h1>AR手書き数字投票リーダー（CNN連枠版）</h1>
+  <h1>AR手書き数字投票リーダー（縮小連枠版）</h1>
   <div class="header-right">
     <a class="license-link" href="./THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener">Licenses</a>
     <span class="badge" id="countBadge">集計済: 0 票</span>
@@ -102,28 +102,28 @@
 
 <script>
 // ==========================================
-// 定数・座標設定（ARvoting_icr.py 連枠デザイン版と完全同期）
+// 定数・座標設定（paper.py 縮小連枠版と完全同期）
 // ==========================================
 const MAX_CANDIDATES = 40;
-const WARP_W = 500;
-const WARP_H = 707;
+const WARP_W = 750;
+const WARP_H = 1061;
 const MARKER_CENTER_X_RATIO = 170 / 1240;
 const MARKER_CENTER_Y_RATIO = 170 / 1754;
 
-// 連枠（2マス密着）の各マスの中心座標比率 [1位(10の位), 1位(1の位), 2位(10の位), 2位(1の位)]
-const DIGIT_BOX_X_RATIOS = [0.395, 0.605, 0.395, 0.605];
+// 縮小連枠（1マス約13.6mm × 16.3mm）の各マスの中心座標比率
+const DIGIT_BOX_X_RATIOS = [0.435, 0.565, 0.435, 0.565];
 const DIGIT_BOX_Y_RATIOS = [0.43, 0.43, 0.72, 0.72];
-const DIGIT_BOX_W_RATIO = 0.21;
-const DIGIT_BOX_H_RATIO = 0.16;
+const DIGIT_BOX_W_RATIO = 0.13;
+const DIGIT_BOX_H_RATIO = 0.11;
 
-// CNN推論の確信度閾値（これ未満はくせ字・薄字として確認モーダルを出す）
+// CNN推論の確信度閾値
 const CONFIDENCE_THRESHOLD = 0.80;
 const BLUR_SHARPNESS_THRESHOLD = 45.0;
 const REQUIRED_STABLE_FRAMES = 3;
 const MIN_FRAME_INTERVAL_MS = 90;
 const MAX_CORNER_SHIFT_PX = 18;
 
-let votesDB = JSON.parse(localStorage.getItem("ar_votes_icr_v2") || "{}");
+let votesDB = JSON.parse(localStorage.getItem("ar_votes_icr_v3") || "{}");
 let isPaused = false;
 let isProcessing = false;
 let lastDetectTime = 0;
@@ -274,8 +274,9 @@ async function recognizeFourDigits(grayMat) {
   for (let i = 0; i < 4; i++) {
     const cx = WARP_W * DIGIT_BOX_X_RATIOS[i];
     const cy = WARP_H * DIGIT_BOX_Y_RATIOS[i];
-    const bw = Math.round(WARP_W * DIGIT_BOX_W_RATIO * 0.78);
-    const bh = Math.round(WARP_H * DIGIT_BOX_H_RATIO * 0.80);
+    // 擬似ドロップアウト枠線により、枠内の88%を広く切り出し可能
+    const bw = Math.round(WARP_W * DIGIT_BOX_W_RATIO * 0.88);
+    const bh = Math.round(WARP_H * DIGIT_BOX_H_RATIO * 0.88);
 
     const rect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), bw, bh);
     let roi = null, bin = null, kernel = null, dilated = null;
@@ -286,17 +287,17 @@ async function recognizeFourDigits(grayMat) {
     try {
       roi = grayMat.roi(rect);
 
-      // 適応的二値化（鉛筆の薄字もボールペンの細字も白黒反転で抽出: 文字=255, 背景=0）
+      // 適応的二値化（薄グレー枠線を背景へ溶かし、鉛筆・ボールペン文字のみ抽出）
       bin = new cv.Mat();
-      cv.adaptiveThreshold(roi, bin, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 25, 14);
+      cv.adaptiveThreshold(roi, bin, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 35, 16);
 
-      // 細字（ボールペン）を少し太らせてMNISTのストローク幅に合わせる
-      kernel = cv.Mat.ones(2, 2, cv.CV_8U);
+      // 高解像度ワープに合わせて細字を膨張しMNISTのストローク幅へ近づける
+      kernel = cv.Mat.ones(3, 3, cv.CV_8U);
       dilated = new cv.Mat();
       cv.dilate(bin, dilated, kernel);
 
       // 非ゼロ画素数をカウント（未記入判定）
-      if (cv.countNonZero(dilated) < 25) {
+      if (cv.countNonZero(dilated) < 45) {
         predictions.push({ digit: null, conf: 0, err: "未記入" });
         continue;
       }
@@ -312,8 +313,7 @@ async function recognizeFourDigits(grayMat) {
         const cnt = contours.get(c);
         const r = cv.boundingRect(cnt);
         cnt.delete();
-        // 極小のノイズ（6px未満）は無視
-        if (r.width * r.height < 6) continue;
+        if (r.width * r.height < 14) continue;
         validContour = true;
         if (r.x < minX) minX = r.x;
         if (r.y < minY) minY = r.y;
@@ -595,7 +595,7 @@ function deleteVote(sheetId) {
 }
 
 function saveDB() {
-  localStorage.setItem("ar_votes_icr_v2", JSON.stringify(votesDB));
+  localStorage.setItem("ar_votes_icr_v3", JSON.stringify(votesDB));
   renderSidePanels();
 }
 
