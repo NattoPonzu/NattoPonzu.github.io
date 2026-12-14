@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ARマークシート投票リーダー（薄枠・極小マーク同期版）</title>
+<title>ARマークシート投票リーダー（ボケ自動リトライ・一体型2表同期版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
@@ -72,7 +72,7 @@
 <div class="modal-backdrop" id="editModal">
   <div class="modal">
     <div class="modal-img-box">
-      <div style="font-size:12px; color:#aaa; margin-bottom:4px;">補正済みスキャン画像（手書き欄と照合してください）</div>
+      <div style="font-size:12px; color:#aaa; margin-bottom:4px;">補正済みスキャン画像（上の連枠数字と照合してください）</div>
       <img id="modalPreviewImg" src="" alt="スキャン画像">
     </div>
     <div class="modal-form">
@@ -98,32 +98,39 @@
 
 <script>
 // ==========================================
-// 定数・座標設定（ARvoting.py 薄枠・極小マーク版と完全同期）
+// 定数・座標設定（ARvoting.py ベクターPDF 一体型2表版と完全同期）
 // ==========================================
 const MAX_CANDIDATES = 40;
 const WARP_W = 500;
 const WARP_H = 707; // A6比率 (1240 : 1754)
-const MARKER_CENTER_X_RATIO = 180 / 1240;
-const MARKER_CENTER_Y_RATIO = 180 / 1754;
+// マーカー中心座標比率: (65 + 210/2) = 170
+const MARKER_CENTER_X_RATIO = 170 / 1240;
+const MARKER_CENTER_Y_RATIO = 170 / 1754;
 
-const COL_X_RATIOS = [0.23, 0.36, 0.64, 0.77];
-const ROW_Y_RATIOS = Array.from({length: 10}, (_, i) => 0.355 + i * 0.047);
+const COL_X_RATIOS = [0.225, 0.375, 0.675, 0.825];
+const ROW_Y_RATIOS = Array.from({length: 10}, (_, i) => 0.335 + i * 0.050);
 const BOX_W_RATIO = 0.044;
-const BOX_H_RATIO = 0.018;
+const BOX_H_RATIO = 0.019;
 
-// 各列の左右にある「枠から十分離れた安全な白紙余白」のX座標比率ペア
+// 各列の左右にある「罫線・マークから十分離れた安全な白紙余白」のX座標比率ペア
 const COL_WHITE_PAIRS = [
-  [0.17, 0.295], // col 0 (0.23) の左右の安全な白地
-  [0.295, 0.43], // col 1 (0.36) の左右の安全な白地
-  [0.58, 0.705], // col 2 (0.64) の左右の安全な白地
-  [0.705, 0.85]  // col 3 (0.77) の左右の安全な白地
+  [0.180, 0.270], // col 0 (0.225) の左右の安全な白地
+  [0.330, 0.420], // col 1 (0.375) の左右の安全な白地
+  [0.630, 0.720], // col 2 (0.675) の左右の安全な白地
+  [0.780, 0.870]  // col 3 (0.825) の左右の安全な白地
 ];
 
-let votesDB = JSON.parse(localStorage.getItem("ar_votes_db_v5") || "{}");
+// ピンボケ判定の閾値（ラプラシアン分散：これ未満はピント未合焦・手ブレとみなして自動リトライ）
+const BLUR_SHARPNESS_THRESHOLD = 45.0;
+
+let votesDB = JSON.parse(localStorage.getItem("ar_votes_db_v6") || "{}");
 let isPaused = false;
 let currentEditingSheet = null;
 let cvReady = false;
 let dictionary, detectorParams, detector;
+
+// 連続フレーム安定化（デバウンス）用バッファ: { [sheetId]: { sig: string, count: number } }
+const stabilityBuffer = {};
 
 function initSelects() {
   ["selectFirst", "selectSecond"].forEach(id => {
@@ -261,18 +268,49 @@ function detectAndReadSheets(canvas) {
 
     if (votesDB[sheetId]) {
       drawQuad(canvas, orderedPts, "#00e676", `ID:${sheetId} 済`);
+      delete stabilityBuffer[sheetId];
       continue;
     }
 
     const otherMarkers = allMarkers.filter(m => m.sheetId !== sheetId);
     const result = evaluateSheet(rgb, orderedPts, otherMarkers);
 
+    // 1. 重なり検知時は即スキップ（リトライ）
     if (result.overlapped) {
       drawQuad(canvas, orderedPts, "#ffab40", `ID:${sheetId} 重なり検知（離してください）`);
+      delete stabilityBuffer[sheetId];
       if (result.warpedMat) result.warpedMat.delete();
       continue;
     }
 
+    // 2. ピンボケ・手ブレ検知時はエラーを出さず自動再取得（リトライ）
+    if (result.blurry) {
+      drawQuad(canvas, orderedPts, "#ffab40", `ID:${sheetId} ピント調整中（再取得）`);
+      delete stabilityBuffer[sheetId];
+      if (result.warpedMat) result.warpedMat.delete();
+      continue;
+    }
+
+    // 3. 連続フレーム安定化（デバウンス）
+    // 正常判定なら 2フレーム連続一致で確定、エラー判定なら 3フレーム連続一致でモーダル表示
+    const sig = `${result.first}_${result.second}_${result.error || "OK"}`;
+    if (!stabilityBuffer[sheetId] || stabilityBuffer[sheetId].sig !== sig) {
+      stabilityBuffer[sheetId] = { sig, count: 1 };
+      drawQuad(canvas, orderedPts, "#38bdf8", `ID:${sheetId} 読取中...`);
+      if (result.warpedMat) result.warpedMat.delete();
+      continue;
+    }
+    stabilityBuffer[sheetId].count++;
+
+    const requiredFrames = result.error ? 3 : 2;
+    if (stabilityBuffer[sheetId].count < requiredFrames) {
+      drawQuad(canvas, orderedPts, "#38bdf8", `ID:${sheetId} 確認中...`);
+      if (result.warpedMat) result.warpedMat.delete();
+      continue;
+    }
+
+    // 安定確定したのでバッファをクリアして処理実行
+    delete stabilityBuffer[sheetId];
     const imgDataUrl = matToDataUrl(result.warpedMat);
     result.warpedMat.delete();
 
@@ -302,9 +340,27 @@ function detectAndReadSheets(canvas) {
   }
 
   document.getElementById("statusBanner").textContent =
-    detectedCount > 0 ? `${detectedCount} 枚の用紙を認識中（重なり・既読は自動ガード）` : "投票用紙をカメラに映してください（複数枚同時OK）";
+    detectedCount > 0 ? `${detectedCount} 枚の用紙を認識中（ボケ・重なりは自動再取得）` : "投票用紙をカメラに映してください（複数枚同時OK）";
 
   src.delete(); rgb.delete(); corners.delete(); ids.delete(); rejected.delete();
+}
+
+// ラプラシアン分散による鮮鋭度（ピント合焦度）チェック
+function computeSharpness(grayMat) {
+  // ヘッダー文字領域（上部の「作品投票マークシート」付近）のエッジ強度を測る
+  const checkRect = new cv.Rect(Math.round(WARP_W * 0.22), Math.round(WARP_H * 0.04), Math.round(WARP_W * 0.56), Math.round(WARP_H * 0.14));
+  let roi = grayMat.roi(checkRect);
+  let lap = new cv.Mat();
+  let mean = new cv.Mat();
+  let stddev = new cv.Mat();
+
+  cv.Laplacian(roi, lap, cv.CV_64F);
+  cv.meanStdDev(lap, mean, stddev);
+  const sd = stddev.doubleAt(0, 0);
+  const variance = sd * sd;
+
+  roi.delete(); lap.delete(); mean.delete(); stddev.delete();
+  return variance;
 }
 
 function evaluateSheet(rgbMat, pts, otherMarkers) {
@@ -346,22 +402,29 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
     otherPtsMat.delete(); warpedOtherPts.delete();
     if (isInside) {
       srcTri.delete(); dstTri.delete(); M.delete();
-      return { overlapped: true, warpedMat: null };
+      return { overlapped: true, blurry: false, warpedMat: null };
     }
   }
 
   let warped = new cv.Mat();
   cv.warpPerspective(rgbMat, warped, M, new cv.Size(WARP_W, WARP_H));
 
-  // 【薄枠・はみ出し耐性強化・局所白地比較アルゴリズム】
   let gray = new cv.Mat();
-  let blur = new cv.Mat();
   cv.cvtColor(warped, gray, cv.COLOR_RGB2GRAY);
+
+  // 【ピンボケ・手ブレ防壁】鮮鋭度が閾値未満ならボケ画像として破棄し、次フレームを自動再取得
+  const sharpness = computeSharpness(gray);
+  if (sharpness < BLUR_SHARPNESS_THRESHOLD) {
+    srcTri.delete(); dstTri.delete(); M.delete(); gray.delete();
+    return { overlapped: false, blurry: true, warpedMat: warped };
+  }
+
+  let blur = new cv.Mat();
   cv.GaussianBlur(gray, blur, new cv.Size(3, 3), 0);
 
   // 【重なり防壁②】下部白地と上部白地の輝度差で別紙の重なりを検知
   const topRefRect = new cv.Rect(Math.round(WARP_W * 0.35), Math.round(WARP_H * 0.14), Math.round(WARP_W * 0.30), Math.round(WARP_H * 0.03));
-  const botRefRect = new cv.Rect(Math.round(WARP_W * 0.25), Math.round(WARP_H * 0.85), Math.round(WARP_W * 0.50), Math.round(WARP_H * 0.05));
+  const botRefRect = new cv.Rect(Math.round(WARP_W * 0.25), Math.round(WARP_H * 0.86), Math.round(WARP_W * 0.50), Math.round(WARP_H * 0.05));
   let topRoi = blur.roi(topRefRect);
   let botRoi = blur.roi(botRefRect);
   const topMean = cv.mean(topRoi)[0];
@@ -370,7 +433,7 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
 
   if ((topMean - botMean) > 45) {
     srcTri.delete(); dstTri.delete(); M.delete(); gray.delete(); blur.delete();
-    return { overlapped: true, warpedMat: warped };
+    return { overlapped: true, blurry: false, warpedMat: warped };
   }
 
   // 4列 × 各行の「隣接白地との輝度差 (delta)」を計算
@@ -383,7 +446,6 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
       const cx = WARP_W * COL_X_RATIOS[c];
       const cy = WARP_H * ROW_Y_RATIOS[r];
 
-      // 極小枠の完全内側（65%）をサンプリングして薄い枠線の干渉をゼロにする
       const bw = Math.max(4, WARP_W * BOX_W_RATIO * 0.65);
       const bh = Math.max(4, WARP_H * BOX_H_RATIO * 0.65);
 
@@ -392,7 +454,7 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
       const boxMean = cv.mean(boxRoi)[0];
       boxRoi.delete();
 
-      const ww = 10;
+      const ww = 9;
       const wRectL = new cv.Rect(Math.round(WARP_W * wxLeft - ww / 2), Math.round(cy - bh / 2), ww, Math.round(bh));
       const wRectR = new cv.Rect(Math.round(WARP_W * wxRight - ww / 2), Math.round(cy - bh / 2), ww, Math.round(bh));
 
@@ -429,6 +491,7 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
 
   return {
     overlapped: false,
+    blurry: false,
     first,
     second,
     warpedMat: warped,
@@ -436,19 +499,18 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   };
 }
 
-// 擬似ドロップアウト枠に対応した判定基準（未記入ノイズがほぼ0のため、薄塗りも高精度に拾える）
 function judgeDigitByLocalWhite(scores) {
   const sorted = [...scores].sort((a, b) => b.delta - a.delta);
   const top = sorted[0];
   const second = sorted[1];
 
-  // 薄枠により未記入枠は delta = 0〜4 程度になるため、15 未満を「未記入または薄塗り」とする
-  if (top.delta < 15) {
+  // 薄罫線・極小枠により未記入ノイズがほぼ0のため、14 未満を「未記入または薄塗り」とする
+  if (top.delta < 14) {
     return { digit: null, err: `未記入または薄塗り(濃度差:${Math.round(top.delta)})` };
   }
 
-  // 2番目も明らかに塗られている(>= 18) かつ 1番目の 62% 以上の濃さがある場合のみ「複数マーク疑い」
-  if (second.delta >= 18 && second.delta >= top.delta * 0.62) {
+  // 2番目も明らかに塗られている(>= 17) かつ 1番目の 62% 以上の濃さがある場合のみ「複数マーク疑い」
+  if (second.delta >= 17 && second.delta >= top.delta * 0.62) {
     return { digit: top.digit, err: `複数マーク疑い(${top.digit}と${second.digit})` };
   }
 
@@ -524,7 +586,7 @@ function deleteVote(sheetId) {
 }
 
 function saveDB() {
-  localStorage.setItem("ar_votes_db_v5", JSON.stringify(votesDB));
+  localStorage.setItem("ar_votes_db_v6", JSON.stringify(votesDB));
   renderSidePanels();
 }
 
