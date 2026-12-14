@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AR手書き数字投票リーダー（V7）</title>
+<title>AR手書き数字投票リーダー（手持ちICR版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
@@ -102,7 +102,7 @@
 
 <script>
 // ==========================================
-// 定数・座標設定（paper.py 縮小連枠版と完全同期）
+// 定数・座標設定（縮小連枠版と完全同期）
 // ==========================================
 const MAX_CANDIDATES = 40;
 const WARP_W = 600;
@@ -116,11 +116,11 @@ const DIGIT_BOX_W_RATIO = 0.13;
 const DIGIT_BOX_H_RATIO = 0.11;
 
 // 手持ち撮影用チューニング定数
-const HIGH_CONFIDENCE = 0.85;         // 高確信度の基準
-const MIN_ACCEPT_CONFIDENCE = 0.70;   // 最低採用確信度
-const REQUIRED_AGREE_FRAMES = 2;      // 2回一致で確定（約0.1秒）
-const MAX_RETRY_ATTEMPTS = 5;         // ブレ・影のときに粘る最大回数
-const BLUR_SHARPNESS_THRESHOLD = 22.0;
+const HIGH_CONFIDENCE = 0.85;
+const MIN_ACCEPT_CONFIDENCE = 0.70;
+const REQUIRED_AGREE_FRAMES = 2;
+const MAX_RETRY_ATTEMPTS = 5;
+const BLUR_SHARPNESS_THRESHOLD = 20.0;
 
 let votesDB = JSON.parse(localStorage.getItem("ar_votes_icr_v3") || "{}");
 let isPaused = false;
@@ -276,7 +276,7 @@ function projectWarpedPoint(invH, u, v) {
   };
 }
 
-// ライブ映像上の各手書き数字の真上に重ならないようパーセンテージバッジを描画
+// ライブ映像上の各手書き数字の真上にパーセンテージバッジを描画
 function drawDigitConfidenceOverlays(canvas, invH, preds) {
   if (!invH || !preds || preds.length !== 4) return;
   const ctx = canvas.getContext("2d");
@@ -288,7 +288,6 @@ function drawDigitConfidenceOverlays(canvas, invH, preds) {
     const p = preds[i];
     if (!p) continue;
 
-    // 10の位（偶数番）は左寄り、1の位（奇数番）は右寄りに配置してバッジの接触を防止
     const isTens = (i % 2 === 0);
     const uOffset = isTens ? -0.025 : 0.025;
     const u = WARP_W * (DIGIT_BOX_X_RATIOS[i] + uOffset);
@@ -314,7 +313,6 @@ function drawDigitConfidenceOverlays(canvas, invH, preds) {
     const padX = 6;
     const boxW = metrics.width + padX * 2;
     const boxH = 24;
-    // 10の位は右端基準、1の位は左端基準で外側に逃がす
     const bx = isTens ? (pt.x - boxW * 0.72) : (pt.x - boxW * 0.28);
     const by = pt.y - boxH - 2;
 
@@ -339,7 +337,7 @@ function drawDigitConfidenceOverlays(canvas, invH, preds) {
 }
 
 // ==========================================
-// MNIST準拠・細線太らせ＋重心合わせCNN推論
+// 局所背景差分（シャープペンシル・薄字対応）＋重心合わせCNN推論
 // ==========================================
 async function recognizeFourDigits(grayMat) {
   const predictions = [];
@@ -349,11 +347,12 @@ async function recognizeFourDigits(grayMat) {
   for (let i = 0; i < 4; i++) {
     const cx = WARP_W * DIGIT_BOX_X_RATIOS[i];
     const cy = WARP_H * DIGIT_BOX_Y_RATIOS[i];
-    const bw = Math.round(WARP_W * DIGIT_BOX_W_RATIO * 0.80);
-    const bh = Math.round(WARP_H * DIGIT_BOX_H_RATIO * 0.82);
+    // 端寄りに書いた文字も切れないよう88%領域を切り出し
+    const bw = Math.round(WARP_W * DIGIT_BOX_W_RATIO * 0.88);
+    const bh = Math.round(WARP_H * DIGIT_BOX_H_RATIO * 0.88);
 
     const rect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), bw, bh);
-    let roi = null, roiCont = null, inkMat = null, binMat = null, kernel = null;
+    let roi = null, roiCont = null, bgBlur = null, inkMat = null, binMat = null, kernel = null;
     let contours = null, hierarchy = null;
     let digitCrop = null, dilKernel = null, resized = null;
     let singleData = null;
@@ -361,38 +360,49 @@ async function recognizeFourDigits(grayMat) {
     try {
       roi = grayMat.roi(rect);
       roiCont = roi.clone();
+
+      // 1. 大きめのガウシアンぼかしで「局所的な紙面の明るさ」を推定（照明ムラ・影を除去）
+      bgBlur = new cv.Mat();
+      cv.GaussianBlur(roiCont, bgBlur, new cv.Size(25, 25), 0);
+
       const totalPx = bw * bh;
       const srcData = roiCont.data;
+      const bgData = bgBlur.data;
+      const diffs = new Float32Array(totalPx);
 
-      // 紙面の白さ（85パーセンタイル）と最暗部を自動計測
-      const sorted = Array.from(srcData).sort((a, b) => a - b);
-      const bgVal = sorted[Math.floor(totalPx * 0.85)];
-      const minVal = sorted[Math.floor(totalPx * 0.01)];
-      const contrastSpan = bgVal - minVal;
+      for (let p = 0; p < totalPx; p++) {
+        const d = bgData[p] - srcData[p];
+        diffs[p] = d > 0 ? d : 0;
+      }
 
-      if (contrastSpan < 26) {
+      // 最も濃い筆跡の差分量（上位0.5%点）を確認（HBシャープペンシルの薄字でも 12〜25 程度取れる）
+      const sortedDiffs = Array.from(diffs).sort((a, b) => a - b);
+      const peakDiff = sortedDiffs[Math.floor(totalPx * 0.995)];
+
+      if (peakDiff < 10.5) {
         predictions.push({ digit: null, conf: 0, err: "未記入" });
         continue;
       }
 
-      // グレースケールでインク濃度を抽出（薄グレー枠線はノイズカットで消去）
+      // 2. 薄字でも0〜255のフルレンジへ自動増幅してインク濃度マップを生成
       inkMat = new cv.Mat(bh, bw, cv.CV_8U);
       const inkData = inkMat.data;
-      const noiseFloor = Math.max(16, contrastSpan * 0.25);
-      const scaleFactor = 255.0 / Math.max(20, contrastSpan - noiseFloor);
+      const noiseFloor = Math.max(4.5, peakDiff * 0.24);
+      const scaleFactor = 255.0 / Math.max(8.0, peakDiff - noiseFloor);
 
       for (let p = 0; p < totalPx; p++) {
-        const diff = bgVal - srcData[p];
-        if (diff <= noiseFloor) {
+        const d = diffs[p];
+        if (d <= noiseFloor) {
           inkData[p] = 0;
         } else {
-          const val = (diff - noiseFloor) * scaleFactor;
+          const val = (d - noiseFloor) * scaleFactor;
           inkData[p] = val > 255 ? 255 : Math.round(val);
         }
       }
 
+      // 3. 輪郭検出して外周の枠線残りを除外
       binMat = new cv.Mat();
-      cv.threshold(inkMat, binMat, 40, 255, cv.THRESH_BINARY);
+      cv.threshold(inkMat, binMat, 55, 255, cv.THRESH_BINARY);
       kernel = cv.Mat.ones(2, 2, cv.CV_8U);
       cv.dilate(binMat, binMat, kernel);
 
@@ -406,12 +416,13 @@ async function recognizeFourDigits(grayMat) {
         const cnt = contours.get(c);
         const r = cv.boundingRect(cnt);
         cnt.delete();
-        const touchesEdge = (r.x <= 1 || r.y <= 1 || r.x + r.width >= bw - 1 || r.y + r.height >= bh - 1);
+        // 外周2pxに触れる細長い枠線・中央破線残りを除外
+        const touchesEdge = (r.x <= 2 || r.y <= 2 || r.x + r.width >= bw - 2 || r.y + r.height >= bh - 2);
         const isThinBorder = touchesEdge && (r.width > bw * 0.65 || r.height > bh * 0.65);
         if (isThinBorder) continue;
 
         const area = r.width * r.height;
-        if (area < 16) continue;
+        if (area < 18) continue;
         rects.push(r);
         if (area > maxArea) maxArea = area;
       }
@@ -419,7 +430,7 @@ async function recognizeFourDigits(grayMat) {
       let minX = bw, minY = bh, maxX = 0, maxY = 0;
       let valid = false;
       for (const r of rects) {
-        if (r.width * r.height < maxArea * 0.06) continue;
+        if (r.width * r.height < maxArea * 0.08) continue;
         valid = true;
         if (r.x < minX) minX = r.x;
         if (r.y < minY) minY = r.y;
@@ -432,7 +443,7 @@ async function recognizeFourDigits(grayMat) {
         continue;
       }
 
-      // 切り出した文字領域のストローク密度を確認し、細線なら縮小前に太らせる
+      // 4. 文字領域を切り出し、細い線なら縮小前に太らせる
       const bound = new cv.Rect(minX, minY, maxX - minX, maxY - minY);
       digitCrop = inkMat.roi(bound).clone();
 
@@ -444,9 +455,8 @@ async function recognizeFourDigits(grayMat) {
       }
       const fgRatio = fgCount / cropPx;
 
-      // 細いペン・鉛筆（密度26%未満）の場合、7の横棒や0の輪郭が縮小で消えないよう太らせる
       const maxDim = Math.max(bound.width, bound.height);
-      if (fgRatio < 0.26) {
+      if (fgRatio < 0.28) {
         const kSize = maxDim >= 36 ? 3 : 2;
         dilKernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(kSize, kSize));
         cv.dilate(digitCrop, digitCrop, dilKernel);
@@ -459,7 +469,7 @@ async function recognizeFourDigits(grayMat) {
       resized = new cv.Mat();
       cv.resize(digitCrop, resized, new cv.Size(newW, newH), 0, 0, cv.INTER_AREA);
 
-      // 非ゼロ画素の90パーセンタイルを基準に明るさを正規化（薄字のコントラスト回復）
+      // 5. 輝度正規化＋ガンマ補正で薄いシャープペンシルもくっきり白く整形
       const rData = resized.data;
       const rLen = newW * newH;
       const nonZeroVals = [];
@@ -468,11 +478,11 @@ async function recognizeFourDigits(grayMat) {
       }
       nonZeroVals.sort((a, b) => a - b);
       const refHigh = nonZeroVals.length > 0
-        ? nonZeroVals[Math.floor(nonZeroVals.length * 0.85)]
+        ? nonZeroVals[Math.floor(nonZeroVals.length * 0.80)]
         : 255;
-      const normDiv = Math.max(80, refHigh);
+      const normDiv = Math.max(60, refHigh);
 
-      // MNIST準拠：画素の重心（Center of Mass）を計算して 28x28 の中心 (13.5, 13.5) に配置
+      // MNIST準拠：画素の重心（Center of Mass）を 28x28 の中心 (13.5, 13.5) に配置
       let sumM = 0, sumX = 0, sumY = 0;
       const normArr = new Float32Array(rLen);
       for (let y = 0; y < newH; y++) {
@@ -480,8 +490,7 @@ async function recognizeFourDigits(grayMat) {
           const idx = y * newW + x;
           let v = rData[idx] / normDiv;
           if (v > 1.0) v = 1.0;
-          // ガンマ補正で細部のストローク強度を補強
-          v = Math.pow(v, 0.78);
+          v = Math.pow(v, 0.72);
           normArr[idx] = v;
           sumM += v;
           sumX += x * v;
@@ -505,6 +514,7 @@ async function recognizeFourDigits(grayMat) {
     } finally {
       if (roi) roi.delete();
       if (roiCont) roiCont.delete();
+      if (bgBlur) bgBlur.delete();
       if (inkMat) inkMat.delete();
       if (binMat) binMat.delete();
       if (kernel) kernel.delete();
@@ -558,6 +568,15 @@ function computeSharpness(grayMat) {
   return sd * sd;
 }
 
+// 補正済みスキャン画像にパーセンテージオーバーラップを描画してDataURL化
+function buildAnnotatedWarpedDataUrl(warpedMat, preds) {
+  const tmpCanvas = document.createElement("canvas");
+  cv.imshow(tmpCanvas, warpedMat);
+  const identityH = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  drawDigitConfidenceOverlays(tmpCanvas, identityH, preds);
+  return tmpCanvas.toDataURL("image/jpeg", 0.75);
+}
+
 async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
   let src = cv.imread(smallCanvas);
   let rgb = new cv.Mat();
@@ -602,7 +621,6 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
       const dispPts = orderedPts.map(p => ({ x: p.x * displayScale, y: p.y * displayScale }));
       detectedCount++;
 
-      // ライブ映像への逆射影行列（パーセンテージオーバーラップ表示用）を計算
       const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
       const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
       let dispSrcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
@@ -698,16 +716,15 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
         }
         if (minConf > rb.bestScore) {
           rb.bestScore = minConf;
-          rb.bestCandidate = { first, second, preds, imgDataUrl: matToDataUrl(warped) };
+          rb.bestCandidate = { first, second, preds, imgDataUrl: buildAnnotatedWarpedDataUrl(warped, preds) };
         }
       } else {
         rb.lastSig = null;
         rb.agreeCount = 0;
       }
 
-      // 2フレーム連続で同じ有効値が一致したら即確定！
       if (!errorStr && rb.agreeCount >= REQUIRED_AGREE_FRAMES) {
-        const imgDataUrl = matToDataUrl(warped);
+        const imgDataUrl = buildAnnotatedWarpedDataUrl(warped, preds);
         warped.delete();
         delete retryBuffer[sheetId];
 
@@ -724,7 +741,7 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
         continue;
       }
 
-      const fallbackImg = matToDataUrl(warped);
+      const fallbackImg = buildAnnotatedWarpedDataUrl(warped, preds);
       warped.delete();
       delete retryBuffer[sheetId];
 
@@ -758,12 +775,6 @@ function drawQuad(canvas, pts, color, label) {
   ctx.closePath(); ctx.stroke();
   ctx.fillStyle = color; ctx.font = "bold 26px sans-serif";
   ctx.fillText(label, pts[0].x, pts[0].y - 12);
-}
-
-function matToDataUrl(mat) {
-  const tmpCanvas = document.createElement("canvas");
-  cv.imshow(tmpCanvas, mat);
-  return tmpCanvas.toDataURL("image/jpeg", 0.7);
 }
 
 function openModal(data) {
