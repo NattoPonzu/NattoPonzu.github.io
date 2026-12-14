@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ARマークシート投票リーダー（4面付け・テカリ耐性版）</title>
+<title>ARマークシート投票リーダー（4面付け・はみ出し耐性版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
@@ -103,7 +103,6 @@
 const MAX_CANDIDATES = 40;
 const WARP_W = 500;
 const WARP_H = 707; // A6比率 (1240 : 1754)
-// A6版のマーカー中心比率: (70 + 220/2) = 180
 const MARKER_CENTER_X_RATIO = 180 / 1240;
 const MARKER_CENTER_Y_RATIO = 180 / 1754;
 
@@ -111,6 +110,15 @@ const COL_X_RATIOS = [0.23, 0.36, 0.64, 0.77];
 const ROW_Y_RATIOS = Array.from({length: 10}, (_, i) => 0.35 + i * 0.049);
 const BOX_W_RATIO = 0.068;
 const BOX_H_RATIO = 0.025;
+
+// 各列の左右にある「枠から十分離れた安全な白紙余白」のX座標比率ペア
+// 片側にはみ出しがあっても、もう片側の綺麗な白紙（明るい方）を基準に採用する
+const COL_WHITE_PAIRS = [
+  [0.16, 0.295], // col 0 (0.23) の左右の安全な白地
+  [0.295, 0.44], // col 1 (0.36) の左右の安全な白地
+  [0.57, 0.705], // col 2 (0.64) の左右の安全な白地
+  [0.705, 0.86]  // col 3 (0.77) の左右の安全な白地
+];
 
 let votesDB = JSON.parse(localStorage.getItem("ar_votes_db_v4") || "{}");
 let isPaused = false;
@@ -346,55 +354,73 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   let warped = new cv.Mat();
   cv.warpPerspective(rgbMat, warped, M, new cv.Size(WARP_W, WARP_H));
 
-  // 【照明テカリ・影・ノイズ耐性パイプライン】
+  // ==========================================================
+  // 【はみ出し耐性強化・局所白地比較アルゴリズム（グレースケール輝度差分法）】
+  // 二値化を使わず、各マーク枠の「左右の安全な白紙(whiteMean)」のうち明るい方と
+  // 「枠内(boxMean)」の輝度差 (delta = whiteMean - boxMean) を直接測ることで、
+  // 紙のシワ影・照明ムラ・多少のはみ出しを相殺しつつ、塗り忘れも確実に検知する
+  // ==========================================================
   let gray = new cv.Mat();
   let blur = new cv.Mat();
-  let threshAdapt = new cv.Mat();
-  let cleanThresh = new cv.Mat();
-
   cv.cvtColor(warped, gray, cv.COLOR_RGB2GRAY);
-  cv.GaussianBlur(gray, blur, new cv.Size(5, 5), 0);
-  cv.adaptiveThreshold(blur, threshAdapt, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 41, 5);
+  cv.GaussianBlur(gray, blur, new cv.Size(3, 3), 0);
 
-  let kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(3, 3));
-  cv.morphologyEx(threshAdapt, cleanThresh, cv.MORPH_OPEN, kernel);
+  // 【重なり防壁②】下部白地と上部白地の輝度差で別紙の重なりを検知
+  const topRefRect = new cv.Rect(Math.round(WARP_W * 0.35), Math.round(WARP_H * 0.14), Math.round(WARP_W * 0.30), Math.round(WARP_H * 0.03));
+  const botRefRect = new cv.Rect(Math.round(WARP_W * 0.25), Math.round(WARP_H * 0.85), Math.round(WARP_W * 0.50), Math.round(WARP_H * 0.05));
+  let topRoi = blur.roi(topRefRect);
+  let botRoi = blur.roi(botRefRect);
+  const topMean = cv.mean(topRoi)[0];
+  const botMean = cv.mean(botRoi)[0];
+  topRoi.delete(); botRoi.delete();
 
-  // 【重なり防壁②】白地チェックゾーン（下部余白）
-  const blankRect = new cv.Rect(Math.round(WARP_W * 0.25), Math.round(WARP_H * 0.85), Math.round(WARP_W * 0.50), Math.round(WARP_H * 0.05));
-  let blankRoi = cleanThresh.roi(blankRect);
-  const blankNoiseRatio = cv.countNonZero(blankRoi) / (blankRect.width * blankRect.height);
-  blankRoi.delete();
-
-  if (blankNoiseRatio > 0.14) {
-    srcTri.delete(); dstTri.delete(); M.delete();
-    gray.delete(); blur.delete(); threshAdapt.delete(); cleanThresh.delete(); kernel.delete();
+  if ((topMean - botMean) > 45) {
+    srcTri.delete(); dstTri.delete(); M.delete(); gray.delete(); blur.delete();
     return { overlapped: true, warpedMat: warped };
   }
 
-  // 4列それぞれの塗りつぶし率を計算
+  // 4列 × 各行の「隣接白地との輝度差 (delta)」を計算
   const colScores = [[], [], [], []];
   for (let c = 0; c < 4; c++) {
     const maxRow = (c === 0 || c === 2) ? 5 : 10;
+    const [wxLeft, wxRight] = COL_WHITE_PAIRS[c];
+
     for (let r = 0; r < maxRow; r++) {
       const cx = WARP_W * COL_X_RATIOS[c];
       const cy = WARP_H * ROW_Y_RATIOS[r];
-      const bw = Math.max(4, WARP_W * BOX_W_RATIO * 0.72);
-      const bh = Math.max(4, WARP_H * BOX_H_RATIO * 0.72);
-      const rect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), Math.round(bw), Math.round(bh));
-      let roi = cleanThresh.roi(rect);
-      const fillRatio = cv.countNonZero(roi) / (rect.width * rect.height);
-      roi.delete();
-      colScores[c].push({ digit: r, score: fillRatio });
+
+      const bw = Math.max(4, WARP_W * BOX_W_RATIO * 0.68);
+      const bh = Math.max(4, WARP_H * BOX_H_RATIO * 0.68);
+
+      // 1. マーク枠内部の領域
+      const boxRect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), Math.round(bw), Math.round(bh));
+      let boxRoi = blur.roi(boxRect);
+      const boxMean = cv.mean(boxRoi)[0];
+      boxRoi.delete();
+
+      // 2. 左右の安全な白紙領域（幅は細めの 10px にしてはみ出し干渉を防止）
+      const ww = 10;
+      const wRectL = new cv.Rect(Math.round(WARP_W * wxLeft - ww / 2), Math.round(cy - bh / 2), ww, Math.round(bh));
+      const wRectR = new cv.Rect(Math.round(WARP_W * wxRight - ww / 2), Math.round(cy - bh / 2), ww, Math.round(bh));
+
+      let wRoiL = blur.roi(wRectL);
+      let wRoiR = blur.roi(wRectR);
+      // 片側にはみ出しがあっても、もう片側の綺麗な白紙（明るい方）を基準にする
+      const whiteMean = Math.max(cv.mean(wRoiL)[0], cv.mean(wRoiR)[0]);
+      wRoiL.delete();
+      wRoiR.delete();
+
+      const delta = Math.max(0, whiteMean - boxMean);
+      colScores[c].push({ digit: r, delta });
     }
   }
 
-  srcTri.delete(); dstTri.delete(); M.delete();
-  gray.delete(); blur.delete(); threshAdapt.delete(); cleanThresh.delete(); kernel.delete();
+  srcTri.delete(); dstTri.delete(); M.delete(); gray.delete(); blur.delete();
 
-  const d1_10 = judgeDigit(colScores[0], true);
-  const d1_01 = judgeDigit(colScores[1], false);
-  const d2_10 = judgeDigit(colScores[2], true);
-  const d2_01 = judgeDigit(colScores[3], false);
+  const d1_10 = judgeDigitByLocalWhite(colScores[0]);
+  const d1_01 = judgeDigitByLocalWhite(colScores[1]);
+  const d2_10 = judgeDigitByLocalWhite(colScores[2]);
+  const d2_01 = judgeDigitByLocalWhite(colScores[3]);
 
   const first = (d1_10.digit !== null && d1_01.digit !== null) ? d1_10.digit * 10 + d1_01.digit : null;
   const second = (d2_10.digit !== null && d2_01.digit !== null) ? d2_10.digit * 10 + d2_01.digit : null;
@@ -418,17 +444,20 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   };
 }
 
-function judgeDigit(scores, allowBlankAsZero) {
-  const sorted = [...scores].sort((a, b) => b.score - a.score);
+// 隣接白地との輝度差(delta)に基づく判定（塗り忘れ・薄塗り・複数マークすべて検知）
+function judgeDigitByLocalWhite(scores) {
+  const sorted = [...scores].sort((a, b) => b.delta - a.delta);
   const top = sorted[0];
   const second = sorted[1];
 
-  if (top.score < 0.18) {
-    if (allowBlankAsZero) return { digit: 0, err: null };
-    return { digit: null, err: "未記入または薄塗り" };
+  // 未記入枠の印刷数字(0〜9)やシワ影は delta = 0〜13 程度に収まる
+  // 塗りつぶしがある場合は 22〜110 程度になるため、18 未満は「未記入または薄塗り」と判定
+  if (top.delta < 18) {
+    return { digit: null, err: `未記入または薄塗り(濃度差:${Math.round(top.delta)})` };
   }
 
-  if (second.score >= 0.18 && second.score >= top.score * 0.60) {
+  // 2番目も明らかに塗られている(>= 20) かつ 1番目の 62% 以上の濃さがある場合のみ「複数マーク疑い」
+  if (second.delta >= 20 && second.delta >= top.delta * 0.62) {
     return { digit: top.digit, err: `複数マーク疑い(${top.digit}と${second.digit})` };
   }
 
