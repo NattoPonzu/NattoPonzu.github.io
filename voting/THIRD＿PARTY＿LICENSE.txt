@@ -1,1 +1,6 @@
+This directory includes the following third-party open-source software and pre-trained model:
 
+1. OpenCV.js
+   - License: Apache License 2.0
+   - Copyright: Copyright (C) 2000-2024, Intel Corporation, all rights reserved. (and OpenCV Foundation / contributors)
+   - Source: https://github.com/opencv/opencv
