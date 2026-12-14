@@ -125,6 +125,8 @@ const MAX_CORNER_SHIFT_PX = 18;
 
 let votesDB = JSON.parse(localStorage.getItem("ar_votes_icr_v2") || "{}");
 let isPaused = false;
+let isProcessing = false;
+let lastDetectTime = 0;
 let currentEditingSheet = null;
 let cvReady = false;
 let onnxSession = null;
@@ -166,8 +168,7 @@ async function loadOnnxModel() {
   if (onnxLoading || onnxSession) return;
   onnxLoading = true;
   try {
-    // 同フォルダの .wasm / .mjs を参照し、GitHub Pages環境でも確実に動くよう1スレッド指定
-    ort.env.wasm.wasmPaths = "./";
+    ort.env.wasm.wasmPaths = new URL("./", window.location.href).href;
     ort.env.wasm.numThreads = 1;
 
     onnxSession = await ort.InferenceSession.create("./mnist-12.onnx", {
@@ -210,13 +211,25 @@ async function startCamera() {
 async function processFrame() {
   const video = document.getElementById("videoInput");
   const canvas = document.getElementById("outputCanvas");
-  if (video.readyState === video.HAVE_ENOUGH_DATA) {
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    if (!isPaused && cvReady && onnxSession) {
-      await detectAndReadSheets(canvas);
+  if (video.readyState === video.HAVE_ENOUGH_DATA && !isProcessing) {
+    const now = performance.now();
+    if (now - lastDetectTime >= 75) {
+      isProcessing = true;
+      lastDetectTime = now;
+      try {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        if (!isPaused && cvReady && onnxSession) {
+          await detectAndReadSheets(canvas);
+        }
+      } catch (err) {
+        console.error(err);
+        document.getElementById("statusBanner").textContent = "処理エラー: " + err.message;
+      } finally {
+        isProcessing = false;
+      }
     }
   }
   requestAnimationFrame(processFrame);
@@ -252,83 +265,82 @@ function isPaperMoving(prevPts, currPts) {
   return false;
 }
 
-// 4マス分の手書き画像（28x28 Float32配列）を抽出・前処理してCNNバッチ推論
+// 4マス分の手書き画像を1文字ずつ [1, 1, 28, 28] でCNN推論
 async function recognizeFourDigits(grayMat) {
-  const batchData = new Float32Array(4 * 1 * 28 * 28);
-  const emptyFlags = [false, false, false, false];
+  const predictions = [];
+  const inputName = onnxSession.inputNames[0];
+  const outputName = onnxSession.outputNames[0];
 
   for (let i = 0; i < 4; i++) {
     const cx = WARP_W * DIGIT_BOX_X_RATIOS[i];
     const cy = WARP_H * DIGIT_BOX_Y_RATIOS[i];
-    // 連枠の中央破線・外枠に触れないよう内側（幅78% × 高さ80%）を切り出す
     const bw = Math.round(WARP_W * DIGIT_BOX_W_RATIO * 0.78);
     const bh = Math.round(WARP_H * DIGIT_BOX_H_RATIO * 0.80);
 
     const rect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), bw, bh);
-    let roi = grayMat.roi(rect);
+    let roi = null, bin = null, kernel = null, dilated = null, nonZero = null;
+    let digitCrop = null, resized = null, canvas28 = null, dstRoi = null;
+    let singleData = null;
 
-    // 適応的二値化（鉛筆の薄字もボールペンの細字も白黒反転で抽出: 文字=255, 背景=0）
-    let bin = new cv.Mat();
-    cv.adaptiveThreshold(roi, bin, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 25, 14);
+    try {
+      roi = grayMat.roi(rect);
 
-    // 細字（ボールペン）を少し太らせてMNISTのストローク幅に合わせる
-    let kernel = cv.Mat.ones(2, 2, cv.CV_8U);
-    let dilated = new cv.Mat();
-    cv.dilate(bin, dilated, kernel);
+      // 適応的二値化（鉛筆の薄字もボールペンの細字も白黒反転で抽出: 文字=255, 背景=0）
+      bin = new cv.Mat();
+      cv.adaptiveThreshold(roi, bin, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 25, 14);
 
-    // 文字領域のバウンディングボックスを取得（未記入・ノイズ除去）
-    let nonZero = new cv.Mat();
-    cv.findNonZero(dilated, nonZero);
-    if (nonZero.rows < 25) {
-      emptyFlags[i] = true;
-      roi.delete(); bin.delete(); kernel.delete(); dilated.delete(); nonZero.delete();
-      continue;
+      // 細字（ボールペン）を少し太らせてMNISTのストローク幅に合わせる
+      kernel = cv.Mat.ones(2, 2, cv.CV_8U);
+      dilated = new cv.Mat();
+      cv.dilate(bin, dilated, kernel);
+
+      // 文字領域のバウンディングボックスを取得（未記入・ノイズ除去）
+      nonZero = new cv.Mat();
+      cv.findNonZero(dilated, nonZero);
+      if (nonZero.rows < 25) {
+        predictions.push({ digit: null, conf: 0, err: "未記入" });
+        continue;
+      }
+
+      const bound = cv.boundingRect(nonZero);
+      const scale = 20.0 / Math.max(bound.width, bound.height);
+      const newW = Math.max(1, Math.round(bound.width * scale));
+      const newH = Math.max(1, Math.round(bound.height * scale));
+
+      digitCrop = dilated.roi(bound);
+      resized = new cv.Mat();
+      cv.resize(digitCrop, resized, new cv.Size(newW, newH), 0, 0, cv.INTER_AREA);
+
+      canvas28 = cv.Mat.zeros(28, 28, cv.CV_8U);
+      const offX = Math.floor((28 - newW) / 2);
+      const offY = Math.floor((28 - newH) / 2);
+      dstRoi = canvas28.roi(new cv.Rect(offX, offY, newW, newH));
+      resized.copyTo(dstRoi);
+
+      singleData = new Float32Array(784);
+      for (let p = 0; p < 784; p++) {
+        singleData[p] = canvas28.data[p] / 255.0;
+      }
+    } finally {
+      if (roi) roi.delete();
+      if (bin) bin.delete();
+      if (kernel) kernel.delete();
+      if (dilated) dilated.delete();
+      if (nonZero) nonZero.delete();
+      if (digitCrop) digitCrop.delete();
+      if (resized) resized.delete();
+      if (canvas28) canvas28.delete();
+      if (dstRoi) dstRoi.delete();
     }
 
-    const bound = cv.boundingRect(nonZero);
-    // 縦横比を保って 20x20 以内にリサイズし、28x28 の中央へ配置
-    const scale = 20.0 / Math.max(bound.width, bound.height);
-    const newW = Math.max(1, Math.round(bound.width * scale));
-    const newH = Math.max(1, Math.round(bound.height * scale));
+    // 1文字ずつ [1, 1, 28, 28] でCNN推論を実行
+    const tensor = new ort.Tensor("float32", singleData, [1, 1, 28, 28]);
+    const results = await onnxSession.run({ [inputName]: tensor });
+    const logits = Array.from(results[outputName].data);
 
-    let digitCrop = dilated.roi(bound);
-    let resized = new cv.Mat();
-    cv.resize(digitCrop, resized, new cv.Size(newW, newH), 0, 0, cv.INTER_AREA);
-
-    let canvas28 = cv.Mat.zeros(28, 28, cv.CV_8U);
-    const offX = Math.floor((28 - newW) / 2);
-    const offY = Math.floor((28 - newH) / 2);
-    let dstRoi = canvas28.roi(new cv.Rect(offX, offY, newW, newH));
-    resized.copyTo(dstRoi);
-
-    // Float32 (0.0 〜 1.0) に正規化してバッチ配列へ格納
-    const offset = i * 784;
-    for (let p = 0; p < 784; p++) {
-      batchData[offset + p] = canvas28.data[p] / 255.0;
-    }
-
-    roi.delete(); bin.delete(); kernel.delete(); dilated.delete();
-    nonZero.delete(); digitCrop.delete(); resized.delete(); canvas28.delete(); dstRoi.delete();
-  }
-
-  // ONNX Runtime Web で4文字一括推論
-  const inputName = onnxSession.inputNames[0];
-  const outputName = onnxSession.outputNames[0];
-  const tensor = new ort.Tensor("float32", batchData, [4, 1, 28, 28]);
-  const feeds = { [inputName]: tensor };
-  const results = await onnxSession.run(feeds);
-  const logits = results[outputName].data;
-
-  const predictions = [];
-  for (let i = 0; i < 4; i++) {
-    if (emptyFlags[i]) {
-      predictions.push({ digit: null, conf: 0, err: "未記入" });
-      continue;
-    }
     // Softmax で確率（確信度）を計算
-    const slice = Array.from(logits.slice(i * 10, (i + 1) * 10));
-    const maxLogit = Math.max(...slice);
-    const exps = slice.map(v => Math.exp(v - maxLogit));
+    const maxLogit = Math.max(...logits);
+    const exps = logits.map(v => Math.exp(v - maxLogit));
     const sumExp = exps.reduce((a, b) => a + b, 0);
     const probs = exps.map(v => v / sumExp);
 
@@ -368,131 +380,140 @@ function computeSharpness(grayMat) {
 async function detectAndReadSheets(canvas) {
   let src = cv.imread(canvas);
   let rgb = new cv.Mat();
-  cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
-
   let corners = new cv.MatVector();
   let ids = new cv.Mat();
   let rejected = new cv.MatVector();
-  detector.detectMarkers(rgb, corners, ids, rejected);
 
-  const sheetGroups = {};
-  if (ids.rows > 0) {
-    for (let i = 0; i < ids.rows; i++) {
-      const sheetId = ids.intAt(i, 0);
-      const cMat = corners.get(i);
-      const v0 = { x: cMat.floatAt(0, 0), y: cMat.floatAt(0, 1) };
-      const v1 = { x: cMat.floatAt(0, 2), y: cMat.floatAt(0, 3) };
-      const v2 = { x: cMat.floatAt(0, 4), y: cMat.floatAt(0, 5) };
-      const v3 = { x: cMat.floatAt(0, 6), y: cMat.floatAt(0, 7) };
-      const center = { x: (v0.x + v1.x + v2.x + v3.x) / 4, y: (v0.y + v1.y + v2.y + v3.y) / 4 };
-      const mObj = { sheetId, v0, v1, v2, v3, center };
-      if (!sheetGroups[sheetId]) sheetGroups[sheetId] = [];
-      sheetGroups[sheetId].push(mObj);
+  try {
+    cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
+    detector.detectMarkers(rgb, corners, ids, rejected);
+
+    const sheetGroups = {};
+    if (ids.rows > 0) {
+      for (let i = 0; i < ids.rows; i++) {
+        const sheetId = ids.intAt(i, 0);
+        const cMat = corners.get(i);
+        const v0 = { x: cMat.floatAt(0, 0), y: cMat.floatAt(0, 1) };
+        const v1 = { x: cMat.floatAt(0, 2), y: cMat.floatAt(0, 3) };
+        const v2 = { x: cMat.floatAt(0, 4), y: cMat.floatAt(0, 5) };
+        const v3 = { x: cMat.floatAt(0, 6), y: cMat.floatAt(0, 7) };
+        cMat.delete();
+        const center = { x: (v0.x + v1.x + v2.x + v3.x) / 4, y: (v0.y + v1.y + v2.y + v3.y) / 4 };
+        const mObj = { sheetId, v0, v1, v2, v3, center };
+        if (!sheetGroups[sheetId]) sheetGroups[sheetId] = [];
+        sheetGroups[sheetId].push(mObj);
+      }
     }
-  }
 
-  const now = performance.now();
-  let detectedCount = 0;
+    const now = performance.now();
+    let detectedCount = 0;
 
-  for (const [sheetIdStr, markers] of Object.entries(sheetGroups)) {
-    if (markers.length !== 4) continue;
-    const sheetId = parseInt(sheetIdStr, 10);
-    const orderedPts = sortFourCornersByOrientation(markers);
-    if (!orderedPts) continue;
+    for (const [sheetIdStr, markers] of Object.entries(sheetGroups)) {
+      if (markers.length !== 4) continue;
+      const sheetId = parseInt(sheetIdStr, 10);
+      const orderedPts = sortFourCornersByOrientation(markers);
+      if (!orderedPts) continue;
 
-    detectedCount++;
-    if (votesDB[sheetId]) {
-      drawQuad(canvas, orderedPts, "#00e676", `ID:${sheetId} 済`);
+      detectedCount++;
+      if (votesDB[sheetId]) {
+        drawQuad(canvas, orderedPts, "#00e676", `ID:${sheetId} 済`);
+        delete stabilityBuffer[sheetId];
+        continue;
+      }
+
+      const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
+      const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
+      let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        orderedPts[0].x, orderedPts[0].y, orderedPts[1].x, orderedPts[1].y,
+        orderedPts[2].x, orderedPts[2].y, orderedPts[3].x, orderedPts[3].y
+      ]);
+      let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        mOffX, mOffY, WARP_W - mOffX, mOffY, WARP_W - mOffX, WARP_H - mOffY, mOffX, WARP_H - mOffY
+      ]);
+      let M = cv.getPerspectiveTransform(srcTri, dstTri);
+      let warped = new cv.Mat();
+      cv.warpPerspective(rgb, warped, M, new cv.Size(WARP_W, WARP_H));
+
+      let gray = new cv.Mat();
+      cv.cvtColor(warped, gray, cv.COLOR_RGB2GRAY);
+
+      srcTri.delete(); dstTri.delete(); M.delete();
+
+      // ピンボケチェック
+      if (computeSharpness(gray) < BLUR_SHARPNESS_THRESHOLD) {
+        drawQuad(canvas, orderedPts, "#ffab40", `ID:${sheetId} ピント調整中`);
+        delete stabilityBuffer[sheetId];
+        warped.delete(); gray.delete();
+        continue;
+      }
+
+      // 4桁の手書き数字をCNNで推論
+      let preds;
+      try {
+        preds = await recognizeFourDigits(gray);
+      } finally {
+        gray.delete();
+      }
+
+      const first = (preds[0].digit !== null && preds[1].digit !== null) ? preds[0].digit * 10 + preds[1].digit : null;
+      const second = (preds[2].digit !== null && preds[3].digit !== null) ? preds[2].digit * 10 + preds[3].digit : null;
+
+      let errors = [];
+      if (preds[0].err) errors.push("1位(10): " + preds[0].err);
+      if (preds[1].err) errors.push("1位(1): " + preds[1].err);
+      if (preds[2].err) errors.push("2位(10): " + preds[2].err);
+      if (preds[3].err) errors.push("2位(1): " + preds[3].err);
+      if (first !== null && (first < 1 || first > MAX_CANDIDATES)) errors.push(`1位範囲外(${first})`);
+      if (second !== null && (second < 1 || second > MAX_CANDIDATES)) errors.push(`2位範囲外(${second})`);
+      if (first !== null && second !== null && first === second) errors.push(`1位・2位重複(${first})`);
+
+      const errorStr = errors.length > 0 ? errors.join(" / ") : null;
+      const sig = `${first}_${second}_${errorStr || "OK"}`;
+      const buf = stabilityBuffer[sheetId];
+
+      if (!buf || buf.sig !== sig || isPaperMoving(buf.lastPts, orderedPts)) {
+        stabilityBuffer[sheetId] = { sig, count: 1, lastTime: now, lastPts: orderedPts.map(p => ({ x: p.x, y: p.y })) };
+        drawQuad(canvas, orderedPts, "#38bdf8", `ID:${sheetId} 認識中 (1/${REQUIRED_STABLE_FRAMES})`);
+        warped.delete();
+        continue;
+      }
+      if ((now - buf.lastTime) < MIN_FRAME_INTERVAL_MS) {
+        warped.delete();
+        continue;
+      }
+
+      buf.count++;
+      buf.lastTime = now;
+      buf.lastPts = orderedPts.map(p => ({ x: p.x, y: p.y }));
+
+      if (buf.count < REQUIRED_STABLE_FRAMES) {
+        drawQuad(canvas, orderedPts, "#38bdf8", `ID:${sheetId} 確認中 (${buf.count}/${REQUIRED_STABLE_FRAMES})`);
+        warped.delete();
+        continue;
+      }
+
       delete stabilityBuffer[sheetId];
-      continue;
-    }
-
-    const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
-    const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
-    let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-      orderedPts[0].x, orderedPts[0].y, orderedPts[1].x, orderedPts[1].y,
-      orderedPts[2].x, orderedPts[2].y, orderedPts[3].x, orderedPts[3].y
-    ]);
-    let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-      mOffX, mOffY, WARP_W - mOffX, mOffY, WARP_W - mOffX, WARP_H - mOffY, mOffX, WARP_H - mOffY
-    ]);
-    let M = cv.getPerspectiveTransform(srcTri, dstTri);
-    let warped = new cv.Mat();
-    cv.warpPerspective(rgb, warped, M, new cv.Size(WARP_W, WARP_H));
-
-    let gray = new cv.Mat();
-    cv.cvtColor(warped, gray, cv.COLOR_RGB2GRAY);
-
-    // ピンボケチェック
-    if (computeSharpness(gray) < BLUR_SHARPNESS_THRESHOLD) {
-      drawQuad(canvas, orderedPts, "#ffab40", `ID:${sheetId} ピント調整中`);
-      delete stabilityBuffer[sheetId];
-      srcTri.delete(); dstTri.delete(); M.delete(); warped.delete(); gray.delete();
-      continue;
-    }
-
-    // 4桁の手書き数字をCNNで推論
-    const preds = await recognizeFourDigits(gray);
-    gray.delete(); srcTri.delete(); dstTri.delete(); M.delete();
-
-    const first = (preds[0].digit !== null && preds[1].digit !== null) ? preds[0].digit * 10 + preds[1].digit : null;
-    const second = (preds[2].digit !== null && preds[3].digit !== null) ? preds[2].digit * 10 + preds[3].digit : null;
-
-    let errors = [];
-    if (preds[0].err) errors.push("1位(10): " + preds[0].err);
-    if (preds[1].err) errors.push("1位(1): " + preds[1].err);
-    if (preds[2].err) errors.push("2位(10): " + preds[2].err);
-    if (preds[3].err) errors.push("2位(1): " + preds[3].err);
-    if (first !== null && (first < 1 || first > MAX_CANDIDATES)) errors.push(`1位範囲外(${first})`);
-    if (second !== null && (second < 1 || second > MAX_CANDIDATES)) errors.push(`2位範囲外(${second})`);
-    if (first !== null && second !== null && first === second) errors.push(`1位・2位重複(${first})`);
-
-    const errorStr = errors.length > 0 ? errors.join(" / ") : null;
-    const sig = `${first}_${second}_${errorStr || "OK"}`;
-    const buf = stabilityBuffer[sheetId];
-
-    if (!buf || buf.sig !== sig || isPaperMoving(buf.lastPts, orderedPts)) {
-      stabilityBuffer[sheetId] = { sig, count: 1, lastTime: now, lastPts: orderedPts.map(p => ({ x: p.x, y: p.y })) };
-      drawQuad(canvas, orderedPts, "#38bdf8", `ID:${sheetId} 認識中 (1/${REQUIRED_STABLE_FRAMES})`);
+      const imgDataUrl = matToDataUrl(warped);
       warped.delete();
-      continue;
-    }
-    if ((now - buf.lastTime) < MIN_FRAME_INTERVAL_MS) {
-      warped.delete();
-      continue;
-    }
 
-    buf.count++;
-    buf.lastTime = now;
-    buf.lastPts = orderedPts.map(p => ({ x: p.x, y: p.y }));
-
-    if (buf.count < REQUIRED_STABLE_FRAMES) {
-      drawQuad(canvas, orderedPts, "#38bdf8", `ID:${sheetId} 確認中 (${buf.count}/${REQUIRED_STABLE_FRAMES})`);
-      warped.delete();
-      continue;
+      if (errorStr) {
+        drawQuad(canvas, orderedPts, "#ff5252", `ID:${sheetId} 要確認`);
+        playBeep(330, 0.25);
+        openModal({ sheetId, first, second, imgDataUrl, error: errorStr });
+        break;
+      } else {
+        drawQuad(canvas, orderedPts, "#00e676", `ID:${sheetId} [${String(first).padStart(2,"0")} / ${String(second).padStart(2,"0")}]`);
+        votesDB[sheetId] = { sheetId, first, second, imgDataUrl, time: new Date().toLocaleTimeString() };
+        saveDB();
+        playBeep(1046, 0.12);
+      }
     }
 
-    delete stabilityBuffer[sheetId];
-    const imgDataUrl = matToDataUrl(warped);
-    warped.delete();
-
-    if (errorStr) {
-      drawQuad(canvas, orderedPts, "#ff5252", `ID:${sheetId} 要確認`);
-      playBeep(330, 0.25);
-      openModal({ sheetId, first, second, imgDataUrl, error: errorStr });
-      break;
-    } else {
-      drawQuad(canvas, orderedPts, "#00e676", `ID:${sheetId} [${String(first).padStart(2,"0")} / ${String(second).padStart(2,"0")}]`);
-      votesDB[sheetId] = { sheetId, first, second, imgDataUrl, time: new Date().toLocaleTimeString() };
-      saveDB();
-      playBeep(1046, 0.12);
-    }
+    document.getElementById("statusBanner").textContent =
+      detectedCount > 0 ? `${detectedCount} 枚認識中（3フレーム連続一致で確定）` : "手書き投票用紙をカメラに映してください";
+  } finally {
+    src.delete(); rgb.delete(); corners.delete(); ids.delete(); rejected.delete();
   }
-
-  document.getElementById("statusBanner").textContent =
-    detectedCount > 0 ? `${detectedCount} 枚認識中（3フレーム連続一致で確定）` : "手書き投票用紙をカメラに映してください";
-
-  src.delete(); rgb.delete(); corners.delete(); ids.delete(); rejected.delete();
 }
 
 function drawQuad(canvas, pts, color, label) {
