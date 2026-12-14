@@ -1,0 +1,16 @@
+This directory includes the following third-party open-source software and pre-trained model:
+
+1. OpenCV.js
+   - License: Apache License 2.0
+   - Copyright: Copyright (C) 2000-2024, Intel Corporation, all rights reserved. (and OpenCV Foundation / contributors)
+   - Source: https://github.com/opencv/opencv
+
+2. ONNX Runtime Web
+   - License: MIT License
+   - Copyright: Copyright (c) Microsoft Corporation.
+   - Source: https://github.com/microsoft/onnxruntime
+
+3. MNIST-12 Model (ONNX Model Zoo)
+   - License: MIT License (as specified in the ONNX Model Zoo repository)
+   - Source: https://github.com/onnx/models/tree/main/validated/vision/classification/mnist
+   - Note: Copyright is held by the respective model contributors (including Intel Corporation). See the original model repository and its accompanying LICENSE file for details.
