@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AR手書き数字投票リーダー（V4）</title>
+<title>AR手書き数字投票リーダー（手持ちICR版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
@@ -19,9 +19,6 @@
   video { display: none; }
   canvas#outputCanvas { width: 100%; height: 100%; object-fit: contain; }
   .status-banner { position: absolute; top: 12px; left: 12px; right: 12px; background: rgba(0,0,0,0.75); padding: 8px 14px; border-radius: 8px; font-size: 14px; text-align: center; pointer-events: none; }
-  .debug-bar { position: absolute; bottom: 12px; left: 12px; right: 12px; background: rgba(18,18,18,0.88); border: 1px solid #333; border-radius: 8px; padding: 6px 10px; display: flex; justify-content: space-around; align-items: center; pointer-events: none; }
-  .debug-cell { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-  .debug-cell canvas { width: 34px; height: 34px; background: #000; border: 1px solid #555; border-radius: 4px; image-rendering: pixelated; }
   .side-pane { flex: 1; background: var(--card); border-left: 1px solid #333; display: flex; flex-direction: column; overflow: hidden; }
   .tabs { display: flex; border-bottom: 1px solid #333; }
   .tab { flex: 1; padding: 10px; text-align: center; background: #181818; border: none; color: #aaa; font-weight: bold; cursor: pointer; }
@@ -65,12 +62,6 @@
     <video id="videoInput" playsinline></video>
     <canvas id="outputCanvas"></canvas>
     <div class="status-banner" id="statusBanner">OpenCV.js と CNNモデル読み込み中...</div>
-    <div class="debug-bar" id="debugBar">
-      <div class="debug-cell"><canvas id="dbg0" width="28" height="28"></canvas><span id="lbl0">1位十: --</span></div>
-      <div class="debug-cell"><canvas id="dbg1" width="28" height="28"></canvas><span id="lbl1">1位一: --</span></div>
-      <div class="debug-cell"><canvas id="dbg2" width="28" height="28"></canvas><span id="lbl2">2位十: --</span></div>
-      <div class="debug-cell"><canvas id="dbg3" width="28" height="28"></canvas><span id="lbl3">2位一: --</span></div>
-    </div>
   </div>
   <div class="side-pane">
     <div class="tabs">
@@ -125,10 +116,10 @@ const DIGIT_BOX_W_RATIO = 0.13;
 const DIGIT_BOX_H_RATIO = 0.11;
 
 // 手持ち撮影用チューニング定数
-const INSTANT_CONFIDENCE = 0.88;      // この確信度以上なら1フレームで即確定
-const MIN_ACCEPT_CONFIDENCE = 0.70;   // リトライ採用時の最低確信度
+const INSTANT_CONFIDENCE = 0.85;      // 4桁すべて85%以上なら1フレームで即確定
+const MIN_ACCEPT_CONFIDENCE = 0.68;   // リトライ採用時の最低確信度
 const MAX_RETRY_ATTEMPTS = 4;         // ブレ・影のときに粘る回数
-const BLUR_SHARPNESS_THRESHOLD = 36.0;
+const BLUR_SHARPNESS_THRESHOLD = 22.0;
 
 let votesDB = JSON.parse(localStorage.getItem("ar_votes_icr_v3") || "{}");
 let isPaused = false;
@@ -140,6 +131,7 @@ let onnxSession = null;
 let onnxLoading = false;
 let dictionary, detectorParams, detector;
 const retryBuffer = {};
+const lastOverlayCache = {};
 
 const procCanvas = document.createElement("canvas");
 const procCtx = procCanvas.getContext("2d", { willReadFrequently: true });
@@ -200,7 +192,7 @@ async function startCamera() {
   const video = document.getElementById("videoInput");
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } },
       audio: false
     });
     video.srcObject = stream;
@@ -235,6 +227,7 @@ async function processFrame() {
         ctx.drawImage(video, 0, 0, vw, vh);
 
         if (!isPaused && cvReady && onnxSession) {
+          // マーカー検出は高速化のため最大幅1280pxに縮小して実行
           const scale = vw > 1280 ? (1280 / vw) : 1.0;
           procCanvas.width = Math.round(vw * scale);
           procCanvas.height = Math.round(vh * scale);
@@ -275,21 +268,72 @@ function sortFourCornersByOrientation(markers) {
   return ordered.includes(null) ? null : ordered;
 }
 
-function updateDebugPreview(idx, float28, text) {
-  const dbgCanvas = document.getElementById(`dbg${idx}`);
-  const lbl = document.getElementById(`lbl${idx}`);
-  if (!dbgCanvas || !lbl) return;
-  const ctx = dbgCanvas.getContext("2d");
-  const imgData = ctx.createImageData(28, 28);
-  for (let i = 0; i < 784; i++) {
-    const v = float28 ? Math.round(float28[i] * 255) : 0;
-    imgData.data[i * 4] = v;
-    imgData.data[i * 4 + 1] = v;
-    imgData.data[i * 4 + 2] = v;
-    imgData.data[i * 4 + 3] = 255;
+// 逆射影行列（9要素配列）を使ってワープ座標(u, v)をライブ映像座標(x, y)へ変換
+function projectWarpedPoint(invH, u, v) {
+  const w = invH[6] * u + invH[7] * v + invH[8];
+  return {
+    x: (invH[0] * u + invH[1] * v + invH[2]) / w,
+    y: (invH[3] * u + invH[4] * v + invH[5]) / w
+  };
+}
+
+// ライブ映像上の各手書き数字の真上にパーセンテージバッジをオーバーラップ描画
+function drawDigitConfidenceOverlays(canvas, invH, preds) {
+  if (!invH || !preds || preds.length !== 4) return;
+  const ctx = canvas.getContext("2d");
+  ctx.save();
+  ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+
+  for (let i = 0; i < 4; i++) {
+    const p = preds[i];
+    if (!p) continue;
+
+    // 各マスの上辺中央の座標をライブ映像へ投影
+    const u = WARP_W * DIGIT_BOX_X_RATIOS[i];
+    const v = WARP_H * (DIGIT_BOX_Y_RATIOS[i] - DIGIT_BOX_H_RATIO * 0.56);
+    const pt = projectWarpedPoint(invH, u, v);
+
+    let text = "";
+    let color = "#00e676";
+    if (p.digit === null) {
+      text = "空";
+      color = "#aaaaaa";
+    } else {
+      const pct = Math.round(p.conf * 100);
+      text = `${p.digit} (${pct}%)`;
+      if (p.conf < MIN_ACCEPT_CONFIDENCE) {
+        color = "#ff5252";
+      } else if (p.conf < INSTANT_CONFIDENCE) {
+        color = "#ffab40";
+      }
+    }
+
+    const metrics = ctx.measureText(text);
+    const padX = 7;
+    const boxW = metrics.width + padX * 2;
+    const boxH = 26;
+    const bx = pt.x - boxW / 2;
+    const by = pt.y - boxH - 2;
+
+    ctx.fillStyle = "rgba(0, 0, 0, 0.82)";
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(bx, by, boxW, boxH, 6);
+    } else {
+      ctx.rect(bx, by, boxW, boxH);
+    }
+    ctx.fill();
+
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+
+    ctx.fillStyle = color;
+    ctx.fillText(text, pt.x, by + boxH - 4);
   }
-  ctx.putImageData(imgData, 0, 0);
-  lbl.textContent = text;
+  ctx.restore();
 }
 
 // ==========================================
@@ -299,7 +343,6 @@ async function recognizeFourDigits(grayMat) {
   const predictions = [];
   const inputName = onnxSession.inputNames[0];
   const outputName = onnxSession.outputNames[0];
-  const slotNames = ["1位十", "1位一", "2位十", "2位一"];
 
   for (let i = 0; i < 4; i++) {
     const cx = WARP_W * DIGIT_BOX_X_RATIOS[i];
@@ -308,15 +351,17 @@ async function recognizeFourDigits(grayMat) {
     const bh = Math.round(WARP_H * DIGIT_BOX_H_RATIO * 0.82);
 
     const rect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), bw, bh);
-    let roi = null, inkMat = null, binMat = null, kernel = null;
+    let roi = null, roiCont = null, inkMat = null, binMat = null, kernel = null;
     let contours = null, hierarchy = null;
     let digitCrop = null, resized = null;
     let singleData = null;
 
     try {
       roi = grayMat.roi(rect);
+      // 重要：OpenCV.jsのroi()は非連続メモリのため、clone()して連続バッファ化する
+      roiCont = roi.clone();
       const totalPx = bw * bh;
-      const srcData = roi.data;
+      const srcData = roiCont.data;
 
       // 紙面の白さ（85パーセンタイル）と最暗部を自動計測
       const sorted = Array.from(srcData).sort((a, b) => a - b);
@@ -324,8 +369,7 @@ async function recognizeFourDigits(grayMat) {
       const minVal = sorted[Math.floor(totalPx * 0.01)];
       const contrastSpan = bgVal - minVal;
 
-      if (contrastSpan < 38) {
-        updateDebugPreview(i, null, `${slotNames[i]}: 空`);
+      if (contrastSpan < 28) {
         predictions.push({ digit: null, conf: 0, err: "未記入" });
         continue;
       }
@@ -333,8 +377,8 @@ async function recognizeFourDigits(grayMat) {
       // グレースケールでインク濃度を抽出（薄グレー枠線はノイズカットで消去）
       inkMat = new cv.Mat(bh, bw, cv.CV_8U);
       const inkData = inkMat.data;
-      const noiseFloor = Math.max(24, contrastSpan * 0.30);
-      const scaleFactor = 255.0 / Math.max(25, contrastSpan - noiseFloor);
+      const noiseFloor = Math.max(18, contrastSpan * 0.28);
+      const scaleFactor = 255.0 / Math.max(20, contrastSpan - noiseFloor);
 
       for (let p = 0; p < totalPx; p++) {
         const diff = bgVal - srcData[p];
@@ -362,19 +406,20 @@ async function recognizeFourDigits(grayMat) {
         const r = cv.boundingRect(cnt);
         cnt.delete();
         const touchesEdge = (r.x <= 1 || r.y <= 1 || r.x + r.width >= bw - 1 || r.y + r.height >= bh - 1);
-        const isThinBorder = touchesEdge && (r.width > bw * 0.6 || r.height > bh * 0.6);
+        const isThinBorder = touchesEdge && (r.width > bw * 0.65 || r.height > bh * 0.65);
         if (isThinBorder) continue;
 
         const area = r.width * r.height;
-        if (area < 18) continue;
+        if (area < 16) continue;
         rects.push(r);
         if (area > maxArea) maxArea = area;
       }
 
+      // 「4」や「5」の横棒など複数画の数字も欠けないよう最大ストロークの6%以上を採用
       let minX = bw, minY = bh, maxX = 0, maxY = 0;
       let valid = false;
       for (const r of rects) {
-        if (r.width * r.height < maxArea * 0.12) continue;
+        if (r.width * r.height < maxArea * 0.06) continue;
         valid = true;
         if (r.x < minX) minX = r.x;
         if (r.y < minY) minY = r.y;
@@ -383,7 +428,6 @@ async function recognizeFourDigits(grayMat) {
       }
 
       if (!valid || maxX <= minX || maxY <= minY) {
-        updateDebugPreview(i, null, `${slotNames[i]}: 空`);
         predictions.push({ digit: null, conf: 0, err: "未記入" });
         continue;
       }
@@ -394,8 +438,8 @@ async function recognizeFourDigits(grayMat) {
       const newW = Math.max(1, Math.round(bound.width * scale));
       const newH = Math.max(1, Math.round(bound.height * scale));
 
-      digitCrop = inkMat.roi(bound);
-      if (maxDim > 48) {
+      digitCrop = inkMat.roi(bound).clone();
+      if (maxDim > 46) {
         cv.dilate(digitCrop, digitCrop, kernel);
       }
       resized = new cv.Mat();
@@ -428,6 +472,7 @@ async function recognizeFourDigits(grayMat) {
       }
     } finally {
       if (roi) roi.delete();
+      if (roiCont) roiCont.delete();
       if (inkMat) inkMat.delete();
       if (binMat) binMat.delete();
       if (kernel) kernel.delete();
@@ -456,8 +501,6 @@ async function recognizeFourDigits(grayMat) {
     }
 
     const pct = Math.round(bestProb * 100);
-    updateDebugPreview(i, singleData, `${slotNames[i]}: ${bestDigit} (${pct}%)`);
-
     if (bestProb < MIN_ACCEPT_CONFIDENCE) {
       predictions.push({
         digit: bestDigit,
@@ -511,7 +554,6 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
     }
 
     const now = performance.now();
-    // 画面から外れて1.5秒以上経ったリトライ履歴を掃除
     for (const key of Object.keys(retryBuffer)) {
       if (now - retryBuffer[key].lastSeen > 1500) delete retryBuffer[key];
     }
@@ -527,21 +569,39 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
       const dispPts = orderedPts.map(p => ({ x: p.x * displayScale, y: p.y * displayScale }));
       detectedCount++;
 
+      // ライブ映像への逆射影行列（パーセンテージオーバーラップ表示用）を計算
+      const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
+      const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
+      let dispSrcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        dispPts[0].x, dispPts[0].y, dispPts[1].x, dispPts[1].y,
+        dispPts[2].x, dispPts[2].y, dispPts[3].x, dispPts[3].y
+      ]);
+      let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        mOffX, mOffY, WARP_W - mOffX, mOffY, WARP_W - mOffX, WARP_H - mOffY, mOffX, WARP_H - mOffY
+      ]);
+      let invM = cv.getPerspectiveTransform(dstTri, dispSrcTri);
+      const invH = [
+        invM.doubleAt(0, 0), invM.doubleAt(0, 1), invM.doubleAt(0, 2),
+        invM.doubleAt(1, 0), invM.doubleAt(1, 1), invM.doubleAt(1, 2),
+        invM.doubleAt(2, 0), invM.doubleAt(2, 1), invM.doubleAt(2, 2)
+      ];
+      dispSrcTri.delete();
+      invM.delete();
+
       if (votesDB[sheetId]) {
         drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} 済`);
+        if (lastOverlayCache[sheetId]) {
+          drawDigitConfidenceOverlays(displayCanvas, invH, lastOverlayCache[sheetId]);
+        }
+        dstTri.delete();
         delete retryBuffer[sheetId];
         continue;
       }
 
-      // 座標移動に左右されず即座に射影変換を実行
-      const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
-      const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
+      // 射影変換を実行（検出キャンバス基準の座標でワープ）
       let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
         orderedPts[0].x, orderedPts[0].y, orderedPts[1].x, orderedPts[1].y,
         orderedPts[2].x, orderedPts[2].y, orderedPts[3].x, orderedPts[3].y
-      ]);
-      let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-        mOffX, mOffY, WARP_W - mOffX, mOffY, WARP_W - mOffX, WARP_H - mOffY, mOffX, WARP_H - mOffY
       ]);
       let M = cv.getPerspectiveTransform(srcTri, dstTri);
       let warped = new cv.Mat();
@@ -551,7 +611,6 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
       cv.cvtColor(warped, gray, cv.COLOR_RGB2GRAY);
       srcTri.delete(); dstTri.delete(); M.delete();
 
-      // 手ブレ・ピンボケ判定のみ実施
       if (computeSharpness(gray) < BLUR_SHARPNESS_THRESHOLD) {
         drawQuad(displayCanvas, dispPts, "#ffab40", `ID:${sheetId} ピント調整中`);
         warped.delete(); gray.delete();
@@ -564,6 +623,10 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
       } finally {
         gray.delete();
       }
+
+      // 認識された数字とパーセンテージをライブ映像の数字の真上にオーバーラップ描画
+      lastOverlayCache[sheetId] = preds;
+      drawDigitConfidenceOverlays(displayCanvas, invH, preds);
 
       const first = (preds[0].digit !== null && preds[1].digit !== null) ? preds[0].digit * 10 + preds[1].digit : null;
       const second = (preds[2].digit !== null && preds[3].digit !== null) ? preds[2].digit * 10 + preds[3].digit : null;
@@ -580,7 +643,7 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
       const errorStr = errors.length > 0 ? errors.join(" / ") : null;
       const minConf = Math.min(...preds.map(p => p.conf));
 
-      // 1. 高確信度（4桁すべて88%以上）かつ有効値なら1フレームで即確定！
+      // 1. 高確信度（4桁すべて85%以上）かつ有効値なら1フレームで即確定
       if (!errorStr && minConf >= INSTANT_CONFIDENCE) {
         const imgDataUrl = matToDataUrl(warped);
         warped.delete();
@@ -593,7 +656,7 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
         continue;
       }
 
-      // 2. 確信度が少し低い、またはエラーが出た場合は手持ちの瞬間的なブレを考慮して最大4回リトライ
+      // 2. 確信度が少し低い、またはエラー時は手持ちの瞬間ブレを考慮して最大4回リトライ
       if (!retryBuffer[sheetId]) {
         retryBuffer[sheetId] = { attempts: 0, bestScore: -1, bestCandidate: null, lastSeen: now };
       }
@@ -601,10 +664,9 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
       rb.attempts++;
       rb.lastSeen = now;
 
-      // ルール上有効な候補が取れていればベスト候補として保存
       if (!errorStr && minConf > rb.bestScore) {
         rb.bestScore = minConf;
-        rb.bestCandidate = { first, second, imgDataUrl: matToDataUrl(warped) };
+        rb.bestCandidate = { first, second, preds, imgDataUrl: matToDataUrl(warped) };
       }
 
       if (rb.attempts < MAX_RETRY_ATTEMPTS) {
@@ -613,13 +675,13 @@ async function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
         continue;
       }
 
-      // 4回試した結果を確定
       const fallbackImg = matToDataUrl(warped);
       warped.delete();
       delete retryBuffer[sheetId];
 
       if (rb.bestCandidate) {
-        const { first: bf, second: bs, imgDataUrl: bImg } = rb.bestCandidate;
+        const { first: bf, second: bs, preds: bPreds, imgDataUrl: bImg } = rb.bestCandidate;
+        lastOverlayCache[sheetId] = bPreds;
         drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} [${String(bf).padStart(2,"0")} / ${String(bs).padStart(2,"0")}]`);
         votesDB[sheetId] = { sheetId, first: bf, second: bs, imgDataUrl: bImg, time: new Date().toLocaleTimeString() };
         saveDB();
@@ -688,6 +750,7 @@ function saveModalVote() {
 function deleteVote(sheetId) {
   if (confirm(`Sheet ID: ${sheetId} のデータを削除しますか？`)) {
     delete votesDB[sheetId];
+    delete lastOverlayCache[sheetId];
     saveDB();
   }
 }
