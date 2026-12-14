@@ -1,1 +1,640 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>AR手書き数字投票リーダー（CNN / ICR連枠版）</title>
+<style>
+  :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  header { padding: 10px 16px; background: #1a1a1a; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; }
+  header h1 { font-size: 16px; margin: 0; }
+  .header-right { display: flex; align-items: center; gap: 8px; }
+  .license-link { color: #888; font-size: 11px; text-decoration: none; border-bottom: 1px dotted #666; }
+  .license-link:hover { color: #ccc; }
+  .badge { background: #333; padding: 4px 10px; border-radius: 12px; font-size: 13px; font-weight: bold; color: var(--accent); }
+  main { display: flex; flex: 1; overflow: hidden; }
+  .camera-pane { flex: 1.3; position: relative; background: #000; display: flex; align-items: center; justify-content: center; }
+  video { display: none; }
+  canvas#outputCanvas { width: 100%; height: 100%; object-fit: contain; }
+  .status-banner { position: absolute; top: 12px; left: 12px; right: 12px; background: rgba(0,0,0,0.75); padding: 8px 14px; border-radius: 8px; font-size: 14px; text-align: center; pointer-events: none; }
+  .side-pane { flex: 1; background: var(--card); border-left: 1px solid #333; display: flex; flex-direction: column; overflow: hidden; }
+  .tabs { display: flex; border-bottom: 1px solid #333; }
+  .tab { flex: 1; padding: 10px; text-align: center; background: #181818; border: none; color: #aaa; font-weight: bold; cursor: pointer; }
+  .tab.active { background: var(--card); color: var(--accent); border-bottom: 2px solid var(--accent); }
+  .panel-content { flex: 1; overflow-y: auto; padding: 12px; }
+  .vote-item { display: flex; align-items: center; justify-content: space-between; background: #262626; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 14px; }
+  .vote-item img { width: 48px; height: 64px; object-fit: cover; border-radius: 4px; border: 1px solid #444; margin-right: 10px; }
+  .vote-info { flex: 1; }
+  .btn { padding: 6px 12px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 13px; }
+  .btn-edit { background: #3b82f6; color: white; margin-right: 4px; }
+  .btn-del { background: #ef4444; color: white; }
+  .btn-primary { background: var(--accent); color: #000; padding: 10px 16px; width: 100%; font-size: 15px; }
+  .btn-sub { background: #444; color: white; padding: 10px 16px; }
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: none; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
+  .modal { background: #222; border-radius: 12px; max-width: 720px; width: 100%; padding: 20px; border: 1px solid #444; display: flex; gap: 20px; }
+  .modal-img-box { flex: 1.1; text-align: center; }
+  .modal-img-box img { max-width: 100%; max-height: 400px; border: 2px solid #555; border-radius: 6px; }
+  .modal-form { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+  .error-msg { background: rgba(255, 82, 82, 0.2); border: 1px solid var(--warn); color: #ff8a80; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; }
+  .form-row { margin-bottom: 14px; }
+  .form-row label { display: block; font-size: 13px; color: #bbb; margin-bottom: 4px; }
+  .form-row select { width: 100%; padding: 10px; font-size: 18px; background: #111; color: white; border: 1px solid #555; border-radius: 6px; }
+  .modal-actions { display: flex; gap: 10px; margin-top: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid #333; text-align: left; }
+</style>
+</head>
+<body>
 
+<header>
+  <h1>AR手書き数字投票リーダー（CNN連枠版）</h1>
+  <div class="header-right">
+    <a class="license-link" href="./THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener">Licenses</a>
+    <span class="badge" id="countBadge">集計済: 0 票</span>
+    <button class="btn btn-sub" style="padding:5px 10px;" onclick="exportCSV()">CSV保存</button>
+  </div>
+</header>
+
+<main>
+  <div class="camera-pane">
+    <video id="videoInput" playsinline></video>
+    <canvas id="outputCanvas"></canvas>
+    <div class="status-banner" id="statusBanner">OpenCV.js と CNNモデル読み込み中...</div>
+  </div>
+  <div class="side-pane">
+    <div class="tabs">
+      <button class="tab active" onclick="switchTab('history')">読み取り履歴・修正</button>
+      <button class="tab" onclick="switchTab('ranking')">リアルタイム集計</button>
+    </div>
+    <div id="historyPanel" class="panel-content"></div>
+    <div id="rankingPanel" class="panel-content" style="display:none;"></div>
+  </div>
+</main>
+
+<div class="modal-backdrop" id="editModal">
+  <div class="modal">
+    <div class="modal-img-box">
+      <div style="font-size:12px; color:#aaa; margin-bottom:4px;">補正済みスキャン画像（手書き数字を確認してください）</div>
+      <img id="modalPreviewImg" src="" alt="スキャン画像">
+    </div>
+    <div class="modal-form">
+      <div>
+        <h3 id="modalTitle" style="margin:0 0 8px 0;">投票内容の確認・修正</h3>
+        <div id="modalErrorBox" class="error-msg"></div>
+        <div class="form-row">
+          <label for="selectFirst">【1位】作品番号 (01 〜 40)</label>
+          <select id="selectFirst"></select>
+        </div>
+        <div class="form-row">
+          <label for="selectSecond">【2位】作品番号 (01 〜 40)</label>
+          <select id="selectSecond"></select>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-sub" style="flex:1;" onclick="closeModal()">破棄 / 閉じる</button>
+        <button class="btn btn-primary" style="flex:1.5;" onclick="saveModalVote()">確定して保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ==========================================
+// 定数・座標設定（ARvoting_icr.py 連枠デザイン版と完全同期）
+// ==========================================
+const MAX_CANDIDATES = 40;
+const WARP_W = 500;
+const WARP_H = 707;
+const MARKER_CENTER_X_RATIO = 170 / 1240;
+const MARKER_CENTER_Y_RATIO = 170 / 1754;
+
+// 連枠（2マス密着）の各マスの中心座標比率 [1位(10の位), 1位(1の位), 2位(10の位), 2位(1の位)]
+const DIGIT_BOX_X_RATIOS = [0.395, 0.605, 0.395, 0.605];
+const DIGIT_BOX_Y_RATIOS = [0.43, 0.43, 0.72, 0.72];
+const DIGIT_BOX_W_RATIO = 0.21;
+const DIGIT_BOX_H_RATIO = 0.16;
+
+// CNN推論の確信度閾値（これ未満はくせ字・薄字として確認モーダルを出す）
+const CONFIDENCE_THRESHOLD = 0.80;
+const BLUR_SHARPNESS_THRESHOLD = 45.0;
+const REQUIRED_STABLE_FRAMES = 3;
+const MIN_FRAME_INTERVAL_MS = 90;
+const MAX_CORNER_SHIFT_PX = 18;
+
+let votesDB = JSON.parse(localStorage.getItem("ar_votes_icr_v2") || "{}");
+let isPaused = false;
+let currentEditingSheet = null;
+let cvReady = false;
+let onnxSession = null;
+let onnxLoading = false;
+let dictionary, detectorParams, detector;
+const stabilityBuffer = {};
+
+function initSelects() {
+  ["selectFirst", "selectSecond"].forEach(id => {
+    const sel = document.getElementById(id);
+    sel.innerHTML = `<option value="">-- 未選択 --</option>`;
+    for (let i = 1; i <= MAX_CANDIDATES; i++) {
+      const val = String(i).padStart(2, "0");
+      sel.innerHTML += `<option value="${i}">${val} 番</option>`;
+    }
+  });
+}
+initSelects();
+
+function playBeep(freq = 880, duration = 0.12) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.value = freq;
+    osc.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + duration);
+  } catch (e) {}
+}
+
+async function initModelsAndCamera() {
+  if (!cvReady || !onnxSession) return;
+  document.getElementById("statusBanner").textContent = "カメラ起動中...";
+  await startCamera();
+}
+
+async function loadOnnxModel() {
+  if (onnxLoading || onnxSession) return;
+  onnxLoading = true;
+  try {
+    // 同フォルダの .wasm / .mjs を参照し、GitHub Pages環境でも確実に動くよう1スレッド指定
+    ort.env.wasm.wasmPaths = "./";
+    ort.env.wasm.numThreads = 1;
+
+    onnxSession = await ort.InferenceSession.create("./mnist-12.onnx", {
+      executionProviders: ["wasm"]
+    });
+    initModelsAndCamera();
+  } catch (err) {
+    document.getElementById("statusBanner").textContent = "CNNモデル読込エラー: " + err.message;
+  }
+}
+
+function onOpenCvReady() {
+  if (cvReady) return;
+  cvReady = true;
+  initModelsAndCamera();
+}
+
+async function startCamera() {
+  const video = document.getElementById("videoInput");
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    });
+    video.srcObject = stream;
+    await video.play();
+
+    dictionary = cv.getPredefinedDictionary(cv.DICT_4X4_250);
+    detectorParams = new cv.aruco_DetectorParameters();
+    let refineParams = new cv.aruco_RefineParameters(10, 3, true);
+    detector = new cv.aruco_ArucoDetector(dictionary, detectorParams, refineParams);
+
+    renderSidePanels();
+    requestAnimationFrame(processFrame);
+  } catch (err) {
+    document.getElementById("statusBanner").textContent = "カメラ起動エラー: " + err.message;
+  }
+}
+
+async function processFrame() {
+  const video = document.getElementById("videoInput");
+  const canvas = document.getElementById("outputCanvas");
+  if (video.readyState === video.HAVE_ENOUGH_DATA) {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    if (!isPaused && cvReady && onnxSession) {
+      await detectAndReadSheets(canvas);
+    }
+  }
+  requestAnimationFrame(processFrame);
+}
+
+function sortFourCornersByOrientation(markers) {
+  let ux = 0, uy = 0, vx = 0, vy = 0, gx = 0, gy = 0;
+  markers.forEach(m => {
+    ux += (m.v1.x - m.v0.x); uy += (m.v1.y - m.v0.y);
+    vx += (m.v3.x - m.v0.x); vy += (m.v3.y - m.v0.y);
+    gx += m.center.x; gy += m.center.y;
+  });
+  gx /= 4; gy /= 4;
+
+  const ordered = [null, null, null, null];
+  for (const m of markers) {
+    const dx = m.center.x - gx, dy = m.center.y - gy;
+    const dotRight = dx * ux + dy * uy;
+    const dotDown  = dx * vx + dy * vy;
+    if (dotRight < 0 && dotDown < 0) ordered[0] = m.center;
+    else if (dotRight >= 0 && dotDown < 0) ordered[1] = m.center;
+    else if (dotRight >= 0 && dotDown >= 0) ordered[2] = m.center;
+    else ordered[3] = m.center;
+  }
+  return ordered.includes(null) ? null : ordered;
+}
+
+function isPaperMoving(prevPts, currPts) {
+  if (!prevPts) return false;
+  for (let i = 0; i < 4; i++) {
+    if (Math.hypot(currPts[i].x - prevPts[i].x, currPts[i].y - prevPts[i].y) > MAX_CORNER_SHIFT_PX) return true;
+  }
+  return false;
+}
+
+// 4マス分の手書き画像（28x28 Float32配列）を抽出・前処理してCNNバッチ推論
+async function recognizeFourDigits(grayMat) {
+  const batchData = new Float32Array(4 * 1 * 28 * 28);
+  const emptyFlags = [false, false, false, false];
+
+  for (let i = 0; i < 4; i++) {
+    const cx = WARP_W * DIGIT_BOX_X_RATIOS[i];
+    const cy = WARP_H * DIGIT_BOX_Y_RATIOS[i];
+    // 連枠の中央破線・外枠に触れないよう内側（幅78% × 高さ80%）を切り出す
+    const bw = Math.round(WARP_W * DIGIT_BOX_W_RATIO * 0.78);
+    const bh = Math.round(WARP_H * DIGIT_BOX_H_RATIO * 0.80);
+
+    const rect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), bw, bh);
+    let roi = grayMat.roi(rect);
+
+    // 適応的二値化（鉛筆の薄字もボールペンの細字も白黒反転で抽出: 文字=255, 背景=0）
+    let bin = new cv.Mat();
+    cv.adaptiveThreshold(roi, bin, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 25, 14);
+
+    // 細字（ボールペン）を少し太らせてMNISTのストローク幅に合わせる
+    let kernel = cv.Mat.ones(2, 2, cv.CV_8U);
+    let dilated = new cv.Mat();
+    cv.dilate(bin, dilated, kernel);
+
+    // 文字領域のバウンディングボックスを取得（未記入・ノイズ除去）
+    let nonZero = new cv.Mat();
+    cv.findNonZero(dilated, nonZero);
+    if (nonZero.rows < 25) {
+      emptyFlags[i] = true;
+      roi.delete(); bin.delete(); kernel.delete(); dilated.delete(); nonZero.delete();
+      continue;
+    }
+
+    const bound = cv.boundingRect(nonZero);
+    // 縦横比を保って 20x20 以内にリサイズし、28x28 の中央へ配置
+    const scale = 20.0 / Math.max(bound.width, bound.height);
+    const newW = Math.max(1, Math.round(bound.width * scale));
+    const newH = Math.max(1, Math.round(bound.height * scale));
+
+    let digitCrop = dilated.roi(bound);
+    let resized = new cv.Mat();
+    cv.resize(digitCrop, resized, new cv.Size(newW, newH), 0, 0, cv.INTER_AREA);
+
+    let canvas28 = cv.Mat.zeros(28, 28, cv.CV_8U);
+    const offX = Math.floor((28 - newW) / 2);
+    const offY = Math.floor((28 - newH) / 2);
+    let dstRoi = canvas28.roi(new cv.Rect(offX, offY, newW, newH));
+    resized.copyTo(dstRoi);
+
+    // Float32 (0.0 〜 1.0) に正規化してバッチ配列へ格納
+    const offset = i * 784;
+    for (let p = 0; p < 784; p++) {
+      batchData[offset + p] = canvas28.data[p] / 255.0;
+    }
+
+    roi.delete(); bin.delete(); kernel.delete(); dilated.delete();
+    nonZero.delete(); digitCrop.delete(); resized.delete(); canvas28.delete(); dstRoi.delete();
+  }
+
+  // ONNX Runtime Web で4文字一括推論
+  const inputName = onnxSession.inputNames[0];
+  const outputName = onnxSession.outputNames[0];
+  const tensor = new ort.Tensor("float32", batchData, [4, 1, 28, 28]);
+  const feeds = { [inputName]: tensor };
+  const results = await onnxSession.run(feeds);
+  const logits = results[outputName].data;
+
+  const predictions = [];
+  for (let i = 0; i < 4; i++) {
+    if (emptyFlags[i]) {
+      predictions.push({ digit: null, conf: 0, err: "未記入" });
+      continue;
+    }
+    // Softmax で確率（確信度）を計算
+    const slice = Array.from(logits.slice(i * 10, (i + 1) * 10));
+    const maxLogit = Math.max(...slice);
+    const exps = slice.map(v => Math.exp(v - maxLogit));
+    const sumExp = exps.reduce((a, b) => a + b, 0);
+    const probs = exps.map(v => v / sumExp);
+
+    let bestDigit = 0;
+    let bestProb = probs[0];
+    for (let d = 1; d < 10; d++) {
+      if (probs[d] > bestProb) {
+        bestProb = probs[d];
+        bestDigit = d;
+      }
+    }
+
+    if (bestProb < CONFIDENCE_THRESHOLD) {
+      predictions.push({
+        digit: bestDigit,
+        conf: bestProb,
+        err: `判別困難(${bestDigit}?:${Math.round(bestProb * 100)}%)`
+      });
+    } else {
+      predictions.push({ digit: bestDigit, conf: bestProb, err: null });
+    }
+  }
+  return predictions;
+}
+
+function computeSharpness(grayMat) {
+  const checkRect = new cv.Rect(Math.round(WARP_W * 0.22), Math.round(WARP_H * 0.04), Math.round(WARP_W * 0.56), Math.round(WARP_H * 0.14));
+  let roi = grayMat.roi(checkRect);
+  let lap = new cv.Mat(), mean = new cv.Mat(), stddev = new cv.Mat();
+  cv.Laplacian(roi, lap, cv.CV_64F);
+  cv.meanStdDev(lap, mean, stddev);
+  const sd = stddev.doubleAt(0, 0);
+  roi.delete(); lap.delete(); mean.delete(); stddev.delete();
+  return sd * sd;
+}
+
+async function detectAndReadSheets(canvas) {
+  let src = cv.imread(canvas);
+  let rgb = new cv.Mat();
+  cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
+
+  let corners = new cv.MatVector();
+  let ids = new cv.Mat();
+  let rejected = new cv.MatVector();
+  detector.detectMarkers(rgb, corners, ids, rejected);
+
+  const sheetGroups = {};
+  if (ids.rows > 0) {
+    for (let i = 0; i < ids.rows; i++) {
+      const sheetId = ids.intAt(i, 0);
+      const cMat = corners.get(i);
+      const v0 = { x: cMat.floatAt(0, 0), y: cMat.floatAt(0, 1) };
+      const v1 = { x: cMat.floatAt(0, 2), y: cMat.floatAt(0, 3) };
+      const v2 = { x: cMat.floatAt(0, 4), y: cMat.floatAt(0, 5) };
+      const v3 = { x: cMat.floatAt(0, 6), y: cMat.floatAt(0, 7) };
+      const center = { x: (v0.x + v1.x + v2.x + v3.x) / 4, y: (v0.y + v1.y + v2.y + v3.y) / 4 };
+      const mObj = { sheetId, v0, v1, v2, v3, center };
+      if (!sheetGroups[sheetId]) sheetGroups[sheetId] = [];
+      sheetGroups[sheetId].push(mObj);
+    }
+  }
+
+  const now = performance.now();
+  let detectedCount = 0;
+
+  for (const [sheetIdStr, markers] of Object.entries(sheetGroups)) {
+    if (markers.length !== 4) continue;
+    const sheetId = parseInt(sheetIdStr, 10);
+    const orderedPts = sortFourCornersByOrientation(markers);
+    if (!orderedPts) continue;
+
+    detectedCount++;
+    if (votesDB[sheetId]) {
+      drawQuad(canvas, orderedPts, "#00e676", `ID:${sheetId} 済`);
+      delete stabilityBuffer[sheetId];
+      continue;
+    }
+
+    const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
+    const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
+    let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+      orderedPts[0].x, orderedPts[0].y, orderedPts[1].x, orderedPts[1].y,
+      orderedPts[2].x, orderedPts[2].y, orderedPts[3].x, orderedPts[3].y
+    ]);
+    let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+      mOffX, mOffY, WARP_W - mOffX, mOffY, WARP_W - mOffX, WARP_H - mOffY, mOffX, WARP_H - mOffY
+    ]);
+    let M = cv.getPerspectiveTransform(srcTri, dstTri);
+    let warped = new cv.Mat();
+    cv.warpPerspective(rgb, warped, M, new cv.Size(WARP_W, WARP_H));
+
+    let gray = new cv.Mat();
+    cv.cvtColor(warped, gray, cv.COLOR_RGB2GRAY);
+
+    // ピンボケチェック
+    if (computeSharpness(gray) < BLUR_SHARPNESS_THRESHOLD) {
+      drawQuad(canvas, orderedPts, "#ffab40", `ID:${sheetId} ピント調整中`);
+      delete stabilityBuffer[sheetId];
+      srcTri.delete(); dstTri.delete(); M.delete(); warped.delete(); gray.delete();
+      continue;
+    }
+
+    // 4桁の手書き数字をCNNで推論
+    const preds = await recognizeFourDigits(gray);
+    gray.delete(); srcTri.delete(); dstTri.delete(); M.delete();
+
+    const first = (preds[0].digit !== null && preds[1].digit !== null) ? preds[0].digit * 10 + preds[1].digit : null;
+    const second = (preds[2].digit !== null && preds[3].digit !== null) ? preds[2].digit * 10 + preds[3].digit : null;
+
+    let errors = [];
+    if (preds[0].err) errors.push("1位(10): " + preds[0].err);
+    if (preds[1].err) errors.push("1位(1): " + preds[1].err);
+    if (preds[2].err) errors.push("2位(10): " + preds[2].err);
+    if (preds[3].err) errors.push("2位(1): " + preds[3].err);
+    if (first !== null && (first < 1 || first > MAX_CANDIDATES)) errors.push(`1位範囲外(${first})`);
+    if (second !== null && (second < 1 || second > MAX_CANDIDATES)) errors.push(`2位範囲外(${second})`);
+    if (first !== null && second !== null && first === second) errors.push(`1位・2位重複(${first})`);
+
+    const errorStr = errors.length > 0 ? errors.join(" / ") : null;
+    const sig = `${first}_${second}_${errorStr || "OK"}`;
+    const buf = stabilityBuffer[sheetId];
+
+    if (!buf || buf.sig !== sig || isPaperMoving(buf.lastPts, orderedPts)) {
+      stabilityBuffer[sheetId] = { sig, count: 1, lastTime: now, lastPts: orderedPts.map(p => ({ x: p.x, y: p.y })) };
+      drawQuad(canvas, orderedPts, "#38bdf8", `ID:${sheetId} 認識中 (1/${REQUIRED_STABLE_FRAMES})`);
+      warped.delete();
+      continue;
+    }
+    if ((now - buf.lastTime) < MIN_FRAME_INTERVAL_MS) {
+      warped.delete();
+      continue;
+    }
+
+    buf.count++;
+    buf.lastTime = now;
+    buf.lastPts = orderedPts.map(p => ({ x: p.x, y: p.y }));
+
+    if (buf.count < REQUIRED_STABLE_FRAMES) {
+      drawQuad(canvas, orderedPts, "#38bdf8", `ID:${sheetId} 確認中 (${buf.count}/${REQUIRED_STABLE_FRAMES})`);
+      warped.delete();
+      continue;
+    }
+
+    delete stabilityBuffer[sheetId];
+    const imgDataUrl = matToDataUrl(warped);
+    warped.delete();
+
+    if (errorStr) {
+      drawQuad(canvas, orderedPts, "#ff5252", `ID:${sheetId} 要確認`);
+      playBeep(330, 0.25);
+      openModal({ sheetId, first, second, imgDataUrl, error: errorStr });
+      break;
+    } else {
+      drawQuad(canvas, orderedPts, "#00e676", `ID:${sheetId} [${String(first).padStart(2,"0")} / ${String(second).padStart(2,"0")}]`);
+      votesDB[sheetId] = { sheetId, first, second, imgDataUrl, time: new Date().toLocaleTimeString() };
+      saveDB();
+      playBeep(1046, 0.12);
+    }
+  }
+
+  document.getElementById("statusBanner").textContent =
+    detectedCount > 0 ? `${detectedCount} 枚認識中（3フレーム連続一致で確定）` : "手書き投票用紙をカメラに映してください";
+
+  src.delete(); rgb.delete(); corners.delete(); ids.delete(); rejected.delete();
+}
+
+function drawQuad(canvas, pts, color, label) {
+  const ctx = canvas.getContext("2d");
+  ctx.strokeStyle = color; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+  pts.slice(1).forEach(p => ctx.lineTo(p.x, p.y));
+  ctx.closePath(); ctx.stroke();
+  ctx.fillStyle = color; ctx.font = "bold 26px sans-serif";
+  ctx.fillText(label, pts[0].x, pts[0].y - 12);
+}
+
+function matToDataUrl(mat) {
+  const tmpCanvas = document.createElement("canvas");
+  cv.imshow(tmpCanvas, mat);
+  return tmpCanvas.toDataURL("image/jpeg", 0.7);
+}
+
+function openModal(data) {
+  isPaused = true;
+  currentEditingSheet = data;
+  document.getElementById("modalTitle").textContent = `Sheet ID: ${String(data.sheetId).padStart(3, "0")} の確認・修正`;
+  document.getElementById("modalPreviewImg").src = data.imgDataUrl || "";
+  const errBox = document.getElementById("modalErrorBox");
+  if (data.error) { errBox.style.display = "block"; errBox.textContent = "検出エラー: " + data.error; }
+  else { errBox.style.display = "none"; }
+  document.getElementById("selectFirst").value = (data.first >= 1 && data.first <= MAX_CANDIDATES) ? data.first : "";
+  document.getElementById("selectSecond").value = (data.second >= 1 && data.second <= MAX_CANDIDATES) ? data.second : "";
+  document.getElementById("editModal").style.display = "flex";
+}
+
+function closeModal() {
+  document.getElementById("editModal").style.display = "none";
+  currentEditingSheet = null;
+  isPaused = false;
+}
+
+function saveModalVote() {
+  const f = parseInt(document.getElementById("selectFirst").value, 10);
+  const s = parseInt(document.getElementById("selectSecond").value, 10);
+  if (!f || !s) { alert("1位と2位の両方を選択してください。"); return; }
+  if (f === s) { alert("1位と2位に同じ作品は選べません。"); return; }
+  const id = currentEditingSheet.sheetId;
+  votesDB[id] = { sheetId: id, first: f, second: s, imgDataUrl: currentEditingSheet.imgDataUrl, time: new Date().toLocaleTimeString() + " (修正済)" };
+  saveDB();
+  closeModal();
+}
+
+function deleteVote(sheetId) {
+  if (confirm(`Sheet ID: ${sheetId} のデータを削除しますか？`)) {
+    delete votesDB[sheetId];
+    saveDB();
+  }
+}
+
+function saveDB() {
+  localStorage.setItem("ar_votes_icr_v2", JSON.stringify(votesDB));
+  renderSidePanels();
+}
+
+function switchTab(tab) {
+  document.querySelectorAll(".tab").forEach((el, idx) => {
+    el.classList.toggle("active", (tab === "history" && idx === 0) || (tab === "ranking" && idx === 1));
+  });
+  document.getElementById("historyPanel").style.display = tab === "history" ? "block" : "none";
+  document.getElementById("rankingPanel").style.display = tab === "ranking" ? "block" : "none";
+}
+
+function renderSidePanels() {
+  const list = Object.values(votesDB).sort((a, b) => b.sheetId - a.sheetId);
+  document.getElementById("countBadge").textContent = `集計済: ${list.length} 票`;
+  document.getElementById("historyPanel").innerHTML = list.map(v => `
+    <div class="vote-item">
+      <img src="${v.imgDataUrl}" alt="sheet">
+      <div class="vote-info">
+        <div><strong>ID: ${String(v.sheetId).padStart(3, "0")}</strong> <span style="font-size:11px;color:#888;">${v.time}</span></div>
+        <div style="margin-top:4px;">1位: <b>${String(v.first).padStart(2, "0")}番</b> ／ 2位: <b>${String(v.second).padStart(2, "0")}番</b></div>
+      </div>
+      <div>
+        <button class="btn btn-edit" onclick='openModal(${JSON.stringify({sheetId: v.sheetId, first: v.first, second: v.second, imgDataUrl: v.imgDataUrl, error: null})})'>修正</button>
+        <button class="btn btn-del" onclick="deleteVote(${v.sheetId})">削除</button>
+      </div>
+    </div>
+  `).join("") || "<p style='color:#777;text-align:center;'>まだ読み取りデータがありません</p>";
+
+  const stats = {};
+  for (let i = 1; i <= MAX_CANDIDATES; i++) stats[i] = { id: i, firstCnt: 0, secondCnt: 0, pts: 0 };
+  list.forEach(v => {
+    if (stats[v.first]) { stats[v.first].firstCnt++; stats[v.first].pts += 2; }
+    if (stats[v.second]) { stats[v.second].secondCnt++; stats[v.second].pts += 1; }
+  });
+  const ranked = Object.values(stats).sort((a, b) => b.pts - a.pts || b.firstCnt - a.firstCnt);
+  document.getElementById("rankingPanel").innerHTML = `
+    <table>
+      <thead><tr><th>順位</th><th>作品番号</th><th>1位票</th><th>2位票</th><th>総合点(2pt/1pt)</th></tr></thead>
+      <tbody>
+        ${ranked.map((r, i) => `
+          <tr><td>${i + 1}位</td><td><b>${String(r.id).padStart(2, "0")} 番</b></td><td>${r.firstCnt}</td><td>${r.secondCnt}</td><td><b>${r.pts} pt</b></td></tr>
+        `).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+function exportCSV() {
+  const list = Object.values(votesDB).sort((a, b) => a.sheetId - b.sheetId);
+  let csv = "\uFEFFSheetID,1位作品番号,2位作品番号,読み取り時刻\n";
+  list.forEach(v => { csv += `${v.sheetId},${v.first},${v.second},"${v.time}"\n`; });
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `vote_icr_results_${new Date().toISOString().slice(0,10)}.csv`;
+  a.click();
+}
+</script>
+
+<script src="./ort.min.js"></script>
+<script src="./opencv.js"></script>
+<script>
+  (function waitForLibraries() {
+    if (typeof ort !== "undefined" && !onnxSession && !onnxLoading) {
+      loadOnnxModel();
+    }
+    if (!cvReady && typeof cv !== "undefined") {
+      if (cv instanceof Promise) {
+        cv.then(r => { window.cv = r; onOpenCvReady(); });
+      } else if (typeof cv === "function") {
+        const res = cv();
+        if (res && typeof res.then === "function") {
+          res.then(r => { window.cv = r; onOpenCvReady(); });
+        } else if (res && res.Mat) {
+          window.cv = res;
+          onOpenCvReady();
+        }
+      } else if (cv.Mat) {
+        onOpenCvReady();
+      }
+    }
+    if (!cvReady || !onnxSession) {
+      setTimeout(waitForLibraries, 100);
+    }
+  })();
+</script>
+</body>
+</html>
