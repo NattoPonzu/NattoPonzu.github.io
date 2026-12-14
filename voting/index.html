@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ARマークシート投票リーダー（3フレーム連続一致・高精度版）</title>
+<title>ARマークシート投票リーダー（3フレーム連続一致・高速高精度版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
@@ -103,7 +103,6 @@
 const MAX_CANDIDATES = 40;
 const WARP_W = 500;
 const WARP_H = 707; // A6比率 (1240 : 1754)
-// マーカー中心座標比率: (65 + 210/2) = 170
 const MARKER_CENTER_X_RATIO = 170 / 1240;
 const MARKER_CENTER_Y_RATIO = 170 / 1754;
 
@@ -112,30 +111,35 @@ const ROW_Y_RATIOS = Array.from({length: 10}, (_, i) => 0.335 + i * 0.050);
 const BOX_W_RATIO = 0.044;
 const BOX_H_RATIO = 0.019;
 
-// 各列の左右にある「罫線・マークから十分離れた安全な白紙余白」のX座標比率ペア
 const COL_WHITE_PAIRS = [
-  [0.180, 0.270], // col 0 (0.225) の左右の安全な白地
-  [0.330, 0.420], // col 1 (0.375) の左右の安全な白地
-  [0.630, 0.720], // col 2 (0.675) の左右の安全な白地
-  [0.780, 0.870]  // col 3 (0.825) の左右の安全な白地
+  [0.180, 0.270],
+  [0.330, 0.420],
+  [0.630, 0.720],
+  [0.780, 0.870]
 ];
 
 // ピンボケ判定の閾値（ラプラシアン分散）
-const BLUR_SHARPNESS_THRESHOLD = 45.0;
+const BLUR_SHARPNESS_THRESHOLD = 42.0;
 
-// 連続フレーム確定条件（3フレーム連続一致・最低80ms間隔・静止判定）
+// 連続フレーム確定条件（3フレーム連続一致・高速化調整）
 const REQUIRED_STABLE_FRAMES = 3;
-const MIN_FRAME_INTERVAL_MS = 80;
-const MAX_CORNER_SHIFT_PX = 18;
+const MIN_FRAME_INTERVAL_MS = 45;
+const MAX_CORNER_SHIFT_PX = 22;
+
+// 検出処理用最大幅（高解像度カメラのダウンサンプリング上限）
+const MAX_DETECT_WIDTH = 1120;
 
 let votesDB = JSON.parse(localStorage.getItem("ar_votes_db_v6") || "{}");
 let isPaused = false;
+let isBusy = false;
 let currentEditingSheet = null;
 let cvReady = false;
 let dictionary, detectorParams, detector;
 
-// 連続フレーム安定化用バッファ:
-// { [sheetId]: { sig: string, count: number, lastTime: number, lastPts: Array<{x,y}> } }
+const procCanvas = document.createElement("canvas");
+const procCtx = procCanvas.getContext("2d", { willReadFrequently: true });
+
+// 連続フレーム安定化用バッファ
 const stabilityBuffer = {};
 
 function initSelects() {
@@ -181,7 +185,10 @@ async function startCamera() {
 
     dictionary = cv.getPredefinedDictionary(cv.DICT_4X4_250);
     detectorParams = new cv.aruco_DetectorParameters();
-    let refineParams = new cv.aruco_RefineParameters(10, 3, true);
+    detectorParams.adaptiveThreshWinSizeMin = 5;
+    detectorParams.adaptiveThreshWinSizeMax = 25;
+    detectorParams.adaptiveThreshWinSizeStep = 10;
+    const refineParams = new cv.aruco_RefineParameters(10, 3, true);
     detector = new cv.aruco_ArucoDetector(dictionary, detectorParams, refineParams);
 
     renderSidePanels();
@@ -194,12 +201,32 @@ async function startCamera() {
 function processFrame() {
   const video = document.getElementById("videoInput");
   const canvas = document.getElementById("outputCanvas");
-  if (video.readyState === video.HAVE_ENOUGH_DATA) {
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    if (!isPaused && cvReady) detectAndReadSheets(canvas);
+  if (video.readyState === video.HAVE_ENOUGH_DATA && !isBusy) {
+    isBusy = true;
+    try {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (canvas.width !== vw || canvas.height !== vh) {
+        canvas.width = vw;
+        canvas.height = vh;
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, vw, vh);
+
+      if (!isPaused && cvReady) {
+        const scale = vw > MAX_DETECT_WIDTH ? (MAX_DETECT_WIDTH / vw) : 1.0;
+        const pw = Math.round(vw * scale);
+        const ph = Math.round(vh * scale);
+        if (procCanvas.width !== pw || procCanvas.height !== ph) {
+          procCanvas.width = pw;
+          procCanvas.height = ph;
+        }
+        procCtx.drawImage(video, 0, 0, pw, ph);
+        detectAndReadSheets(procCanvas, canvas, 1.0 / scale);
+      }
+    } finally {
+      isBusy = false;
+    }
   }
   requestAnimationFrame(processFrame);
 }
@@ -229,7 +256,16 @@ function sortFourCornersByOrientation(markers) {
     else if (dotRight >= 0 && dotDown >= 0) ordered[2] = m.center;
     else ordered[3] = m.center;
   }
-  if (ordered.includes(null)) return null;
+
+  if (ordered.includes(null)) {
+    // 角度ベースフォールバック（左上→右上→右下→左下）
+    const byAngle = [...markers].sort((a, b) => {
+      const angA = Math.atan2(a.center.y - gy, a.center.x - gx);
+      const angB = Math.atan2(b.center.y - gy, b.center.x - gx);
+      return angA - angB;
+    });
+    return byAngle.length === 4 ? byAngle.map(m => m.center) : null;
+  }
   return ordered;
 }
 
@@ -242,14 +278,14 @@ function isPaperMoving(prevPts, currPts) {
   return false;
 }
 
-function detectAndReadSheets(canvas) {
-  let src = cv.imread(canvas);
-  let rgb = new cv.Mat();
+function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
+  const src = cv.imread(smallCanvas);
+  const rgb = new cv.Mat();
   cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
 
-  let corners = new cv.MatVector();
-  let ids = new cv.Mat();
-  let rejected = new cv.MatVector();
+  const corners = new cv.MatVector();
+  const ids = new cv.Mat();
+  const rejected = new cv.MatVector();
   detector.detectMarkers(rgb, corners, ids, rejected);
 
   const allMarkers = [];
@@ -262,6 +298,7 @@ function detectAndReadSheets(canvas) {
       const v1 = { x: cMat.floatAt(0, 2), y: cMat.floatAt(0, 3) };
       const v2 = { x: cMat.floatAt(0, 4), y: cMat.floatAt(0, 5) };
       const v3 = { x: cMat.floatAt(0, 6), y: cMat.floatAt(0, 7) };
+      cMat.delete();
       const center = { x: (v0.x + v1.x + v2.x + v3.x) / 4, y: (v0.y + v1.y + v2.y + v3.y) / 4 };
 
       const mObj = { sheetId, v0, v1, v2, v3, center };
@@ -281,10 +318,11 @@ function detectAndReadSheets(canvas) {
     const orderedPts = sortFourCornersByOrientation(markers);
     if (!orderedPts) continue;
 
+    const dispPts = orderedPts.map(p => ({ x: p.x * displayScale, y: p.y * displayScale }));
     detectedCount++;
 
     if (votesDB[sheetId]) {
-      drawQuad(canvas, orderedPts, "#00e676", `ID:${sheetId} 済`);
+      drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} 済`);
       delete stabilityBuffer[sheetId];
       continue;
     }
@@ -292,64 +330,58 @@ function detectAndReadSheets(canvas) {
     const otherMarkers = allMarkers.filter(m => m.sheetId !== sheetId);
     const result = evaluateSheet(rgb, orderedPts, otherMarkers);
 
-    // 1. 重なり検知時は即スキップ（リトライ）
     if (result.overlapped) {
-      drawQuad(canvas, orderedPts, "#ffab40", `ID:${sheetId} 重なり検知（離してください）`);
+      drawQuad(displayCanvas, dispPts, "#ffab40", `ID:${sheetId} 重なり検知（離してください）`);
       delete stabilityBuffer[sheetId];
       if (result.warpedMat) result.warpedMat.delete();
       continue;
     }
 
-    // 2. ピンボケ・手ブレ検知時はエラーを出さず自動再取得（リトライ）
     if (result.blurry) {
-      drawQuad(canvas, orderedPts, "#ffab40", `ID:${sheetId} ピント調整中（再取得）`);
+      drawQuad(displayCanvas, dispPts, "#ffab40", `ID:${sheetId} ピント調整中（再取得）`);
       delete stabilityBuffer[sheetId];
       if (result.warpedMat) result.warpedMat.delete();
       continue;
     }
 
-    // 3. 連続3フレーム一致チェック（別フレーム間隔 ＋ 静止判定付き）
     const sig = `${result.first}_${result.second}_${result.error || "OK"}`;
     const buf = stabilityBuffer[sheetId];
 
     if (!buf || buf.sig !== sig || isPaperMoving(buf.lastPts, orderedPts)) {
-      // 初回、結果変化、または紙が動いた場合は 1/3 から再カウント
       stabilityBuffer[sheetId] = {
         sig,
         count: 1,
         lastTime: now,
         lastPts: orderedPts.map(p => ({ x: p.x, y: p.y }))
       };
-      drawQuad(canvas, orderedPts, "#38bdf8", `ID:${sheetId} 読取中 (1/${REQUIRED_STABLE_FRAMES})...`);
+      drawQuad(displayCanvas, dispPts, "#38bdf8", `ID:${sheetId} 読取中 (1/${REQUIRED_STABLE_FRAMES})...`);
       if (result.warpedMat) result.warpedMat.delete();
       continue;
     }
 
-    // 前回カウントから十分な時間間隔（別のフレーム）が経過しているか確認
     if ((now - buf.lastTime) < MIN_FRAME_INTERVAL_MS) {
-      drawQuad(canvas, orderedPts, "#38bdf8", `ID:${sheetId} 読取中 (${buf.count}/${REQUIRED_STABLE_FRAMES})...`);
+      drawQuad(displayCanvas, dispPts, "#38bdf8", `ID:${sheetId} 読取中 (${buf.count}/${REQUIRED_STABLE_FRAMES})...`);
       if (result.warpedMat) result.warpedMat.delete();
       continue;
     }
 
-    // 一致カウントを加算
     buf.count++;
     buf.lastTime = now;
     buf.lastPts = orderedPts.map(p => ({ x: p.x, y: p.y }));
 
     if (buf.count < REQUIRED_STABLE_FRAMES) {
-      drawQuad(canvas, orderedPts, "#38bdf8", `ID:${sheetId} 確認中 (${buf.count}/${REQUIRED_STABLE_FRAMES})...`);
+      drawQuad(displayCanvas, dispPts, "#38bdf8", `ID:${sheetId} 確認中 (${buf.count}/${REQUIRED_STABLE_FRAMES})...`);
       if (result.warpedMat) result.warpedMat.delete();
       continue;
     }
 
-    // 3フレーム連続一致で確定！バッファをクリアして保存またはエラーモーダル表示
+    // 3フレーム連続一致で確定時のみJPEG化
     delete stabilityBuffer[sheetId];
-    const imgDataUrl = matToDataUrl(result.warpedMat);
-    result.warpedMat.delete();
+    const imgDataUrl = result.warpedMat ? matToDataUrl(result.warpedMat) : "";
+    if (result.warpedMat) result.warpedMat.delete();
 
     if (result.error) {
-      drawQuad(canvas, orderedPts, "#ff5252", `ID:${sheetId} 要確認`);
+      drawQuad(displayCanvas, dispPts, "#ff5252", `ID:${sheetId} 要確認`);
       playBeep(330, 0.25);
       openModal({
         sheetId,
@@ -360,7 +392,7 @@ function detectAndReadSheets(canvas) {
       });
       break;
     } else {
-      drawQuad(canvas, orderedPts, "#00e676", `ID:${sheetId} OK`);
+      drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} OK`);
       votesDB[sheetId] = {
         sheetId,
         first: result.first,
@@ -379,13 +411,12 @@ function detectAndReadSheets(canvas) {
   src.delete(); rgb.delete(); corners.delete(); ids.delete(); rejected.delete();
 }
 
-// ラプラシアン分散による鮮鋭度（ピント合焦度）チェック
 function computeSharpness(grayMat) {
-  const checkRect = new cv.Rect(Math.round(WARP_W * 0.22), Math.round(WARP_H * 0.04), Math.round(WARP_W * 0.56), Math.round(WARP_H * 0.14));
-  let roi = grayMat.roi(checkRect);
-  let lap = new cv.Mat();
-  let mean = new cv.Mat();
-  let stddev = new cv.Mat();
+  const checkRect = new cv.Rect(Math.round(WARP_W * 0.20), Math.round(WARP_H * 0.30), Math.round(WARP_W * 0.60), Math.round(WARP_H * 0.55));
+  const roi = grayMat.roi(checkRect);
+  const lap = new cv.Mat();
+  const mean = new cv.Mat();
+  const stddev = new cv.Mat();
 
   cv.Laplacian(roi, lap, cv.CV_64F);
   cv.meanStdDev(lap, mean, stddev);
@@ -400,27 +431,26 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
   const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
 
-  let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+  const srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
     pts[0].x, pts[0].y,
     pts[1].x, pts[1].y,
     pts[2].x, pts[2].y,
     pts[3].x, pts[3].y
   ]);
-  let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+  const dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
     mOffX, mOffY,
     WARP_W - mOffX, mOffY,
     WARP_W - mOffX, WARP_H - mOffY,
     mOffX, WARP_H - mOffY
   ]);
 
-  let M = cv.getPerspectiveTransform(srcTri, dstTri);
+  const M = cv.getPerspectiveTransform(srcTri, dstTri);
 
-  // 【重なり防壁①】他用紙のARマーカー侵入チェック
   if (otherMarkers.length > 0) {
     const flatCoords = [];
     otherMarkers.forEach(m => { flatCoords.push(m.center.x, m.center.y); });
-    let otherPtsMat = cv.matFromArray(otherMarkers.length, 1, cv.CV_32FC2, flatCoords);
-    let warpedOtherPts = new cv.Mat();
+    const otherPtsMat = cv.matFromArray(otherMarkers.length, 1, cv.CV_32FC2, flatCoords);
+    const warpedOtherPts = new cv.Mat();
     cv.perspectiveTransform(otherPtsMat, warpedOtherPts, M);
 
     let isInside = false;
@@ -439,27 +469,25 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
     }
   }
 
-  let warped = new cv.Mat();
+  const warped = new cv.Mat();
   cv.warpPerspective(rgbMat, warped, M, new cv.Size(WARP_W, WARP_H));
 
-  let gray = new cv.Mat();
+  const gray = new cv.Mat();
   cv.cvtColor(warped, gray, cv.COLOR_RGB2GRAY);
 
-  // 【ピンボケ・手ブレ防壁】鮮鋭度が閾値未満ならボケ画像として破棄し、次フレームを自動再取得
   const sharpness = computeSharpness(gray);
   if (sharpness < BLUR_SHARPNESS_THRESHOLD) {
     srcTri.delete(); dstTri.delete(); M.delete(); gray.delete();
     return { overlapped: false, blurry: true, warpedMat: warped };
   }
 
-  let blur = new cv.Mat();
+  const blur = new cv.Mat();
   cv.GaussianBlur(gray, blur, new cv.Size(3, 3), 0);
 
-  // 【重なり防壁②】下部白地と上部白地の輝度差で別紙の重なりを検知
   const topRefRect = new cv.Rect(Math.round(WARP_W * 0.35), Math.round(WARP_H * 0.14), Math.round(WARP_W * 0.30), Math.round(WARP_H * 0.03));
   const botRefRect = new cv.Rect(Math.round(WARP_W * 0.25), Math.round(WARP_H * 0.86), Math.round(WARP_W * 0.50), Math.round(WARP_H * 0.05));
-  let topRoi = blur.roi(topRefRect);
-  let botRoi = blur.roi(botRefRect);
+  const topRoi = blur.roi(topRefRect);
+  const botRoi = blur.roi(botRefRect);
   const topMean = cv.mean(topRoi)[0];
   const botMean = cv.mean(botRoi)[0];
   topRoi.delete(); botRoi.delete();
@@ -469,7 +497,7 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
     return { overlapped: true, blurry: false, warpedMat: warped };
   }
 
-  // 4列 × 各行の「隣接白地との輝度差 (delta)」を計算
+  // 薄塗り・小さいマークを拾うため、平均輝度差と「白地より18以上暗い画素の割合」を併用
   const colScores = [[], [], [], []];
   for (let c = 0; c < 4; c++) {
     const maxRow = (c === 0 || c === 2) ? 5 : 10;
@@ -479,26 +507,43 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
       const cx = WARP_W * COL_X_RATIOS[c];
       const cy = WARP_H * ROW_Y_RATIOS[r];
 
-      const bw = Math.max(4, WARP_W * BOX_W_RATIO * 0.65);
-      const bh = Math.max(4, WARP_H * BOX_H_RATIO * 0.65);
+      const bw = Math.max(5, Math.round(WARP_W * BOX_W_RATIO * 0.74));
+      const bh = Math.max(5, Math.round(WARP_H * BOX_H_RATIO * 0.74));
+      const bx0 = Math.max(0, Math.round(cx - bw / 2));
+      const by0 = Math.max(0, Math.round(cy - bh / 2));
+      const safeW = Math.min(bw, WARP_W - bx0);
+      const safeH = Math.min(bh, WARP_H - by0);
 
-      const boxRect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), Math.round(bw), Math.round(bh));
-      let boxRoi = blur.roi(boxRect);
+      const boxRect = new cv.Rect(bx0, by0, safeW, safeH);
+      const boxRoi = blur.roi(boxRect);
       const boxMean = cv.mean(boxRoi)[0];
-      boxRoi.delete();
 
       const ww = 9;
-      const wRectL = new cv.Rect(Math.round(WARP_W * wxLeft - ww / 2), Math.round(cy - bh / 2), ww, Math.round(bh));
-      const wRectR = new cv.Rect(Math.round(WARP_W * wxRight - ww / 2), Math.round(cy - bh / 2), ww, Math.round(bh));
+      const wRectL = new cv.Rect(Math.max(0, Math.round(WARP_W * wxLeft - ww / 2)), by0, ww, safeH);
+      const wRectR = new cv.Rect(Math.min(WARP_W - ww, Math.round(WARP_W * wxRight - ww / 2)), by0, ww, safeH);
 
-      let wRoiL = blur.roi(wRectL);
-      let wRoiR = blur.roi(wRectR);
+      const wRoiL = blur.roi(wRectL);
+      const wRoiR = blur.roi(wRectR);
       const whiteMean = Math.max(cv.mean(wRoiL)[0], cv.mean(wRoiR)[0]);
       wRoiL.delete();
       wRoiR.delete();
 
-      const delta = Math.max(0, whiteMean - boxMean);
-      colScores[c].push({ digit: r, delta });
+      // 枠内で白地より18以上暗くなっている画素の割合を計算
+      const inkThresh = Math.max(0, whiteMean - 18);
+      let darkPx = 0;
+      const bData = boxRoi.data;
+      const pxCount = safeW * safeH;
+      for (let p = 0; p < pxCount; p++) {
+        if (bData[p] < inkThresh) darkPx++;
+      }
+      boxRoi.delete();
+
+      const darkRatio = pxCount > 0 ? (darkPx / pxCount) : 0;
+      const meanDelta = Math.max(0, whiteMean - boxMean);
+      // 小さいマークでも局所的な暗さがあればスコアに加味
+      const combinedScore = Math.max(meanDelta, darkRatio * 55);
+
+      colScores[c].push({ digit: r, score: combinedScore, meanDelta, darkRatio });
     }
   }
 
@@ -512,7 +557,7 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   const first = (d1_10.digit !== null && d1_01.digit !== null) ? d1_10.digit * 10 + d1_01.digit : null;
   const second = (d2_10.digit !== null && d2_01.digit !== null) ? d2_10.digit * 10 + d2_01.digit : null;
 
-  let errors = [];
+  const errors = [];
   if (d1_10.err) errors.push("1位(10の位): " + d1_10.err);
   if (d1_01.err) errors.push("1位(1の位): " + d1_01.err);
   if (d2_10.err) errors.push("2位(10の位): " + d2_10.err);
@@ -533,15 +578,17 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
 }
 
 function judgeDigitByLocalWhite(scores) {
-  const sorted = [...scores].sort((a, b) => b.delta - a.delta);
+  const sorted = [...scores].sort((a, b) => b.score - a.score);
   const top = sorted[0];
   const second = sorted[1];
 
-  if (top.delta < 14) {
-    return { digit: null, err: `未記入または薄塗り(濃度差:${Math.round(top.delta)})` };
+  // 薄塗り・小さいマークを拾うため閾値をやや緩和（平均輝度差>=9 または 局所暗画素>=16%）
+  const hasMark = (top.meanDelta >= 9.0) || (top.darkRatio >= 0.16 && top.score >= 10.0);
+  if (!hasMark) {
+    return { digit: null, err: `未記入または極薄(差:${Math.round(top.meanDelta)})` };
   }
 
-  if (second.delta >= 17 && second.delta >= top.delta * 0.62) {
+  if (second && second.score >= 15.0 && second.score >= top.score * 0.65) {
     return { digit: top.digit, err: `複数マーク疑い(${top.digit}と${second.digit})` };
   }
 
@@ -566,7 +613,19 @@ function drawQuad(canvas, pts, color, label) {
 function matToDataUrl(mat) {
   const tmpCanvas = document.createElement("canvas");
   cv.imshow(tmpCanvas, mat);
-  return tmpCanvas.toDataURL("image/jpeg", 0.7);
+  return tmpCanvas.toDataURL("image/jpeg", 0.65);
+}
+
+function openModalById(sheetId) {
+  const v = votesDB[sheetId];
+  if (!v) return;
+  openModal({
+    sheetId: v.sheetId,
+    first: v.first,
+    second: v.second,
+    imgDataUrl: v.imgDataUrl || "",
+    error: null
+  });
 }
 
 function openModal(data) {
@@ -617,7 +676,11 @@ function deleteVote(sheetId) {
 }
 
 function saveDB() {
-  localStorage.setItem("ar_votes_db_v6", JSON.stringify(votesDB));
+  try {
+    localStorage.setItem("ar_votes_db_v6", JSON.stringify(votesDB));
+  } catch (e) {
+    alert("ブラウザ保存容量がいっぱいです。CSV保存を実行してください。");
+  }
   renderSidePanels();
 }
 
@@ -642,7 +705,7 @@ function renderSidePanels() {
         <div style="margin-top:4px;">1位: <b>${String(v.first).padStart(2, "0")}番</b> ／ 2位: <b>${String(v.second).padStart(2, "0")}番</b></div>
       </div>
       <div>
-        <button class="btn btn-edit" onclick='openModal(${JSON.stringify({sheetId: v.sheetId, first: v.first, second: v.second, imgDataUrl: v.imgDataUrl, error: null})})'>修正</button>
+        <button class="btn btn-edit" onclick="openModalById(${v.sheetId})">修正</button>
         <button class="btn btn-del" onclick="deleteVote(${v.sheetId})">削除</button>
       </div>
     </div>
