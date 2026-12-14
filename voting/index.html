@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ARマークシート投票リーダー（重なり検知・ローカル完結版）</title>
+<title>ARマークシート投票リーダー（影・ノイズ耐性強化版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
@@ -163,10 +163,11 @@ async function startCamera() {
     detectorParams = new cv.aruco_DetectorParameters();
     let refineParams = new cv.aruco_RefineParameters(10, 3, true);
     detector = new cv.aruco_ArucoDetector(dictionary, detectorParams, refineParams);
+
     renderSidePanels();
     requestAnimationFrame(processFrame);
   } catch (err) {
-    document.getElementById("statusBanner").textContent = "カメラ起動エラー: http://localhost:8000/main.html または HTTPS で開いてください (" + err.message + ")";
+    document.getElementById("statusBanner").textContent = "カメラ起動エラー: HTTPS または localhost で開いてください (" + err.message + ")";
   }
 }
 
@@ -346,39 +347,63 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   let warped = new cv.Mat();
   cv.warpPerspective(rgbMat, warped, M, new cv.Size(WARP_W, WARP_H));
 
+  // ==========================================================
+  // 【影・ノイズ耐性強化パイプライン】
+  // 1. ガウシアンぼかしで紙のザラつきを平滑化
+  // 2. 「適応的二値化(影に強い)」と「大津の二値化(白地の薄文字ノイズに強い)」の論理積(AND)
+  // 3. モルフォロジー開処理(MORPH_OPEN)で細い線や点ノイズを除去し塗りつぶしの塊だけ抽出
+  // ==========================================================
   let gray = new cv.Mat();
-  let thresh = new cv.Mat();
+  let blur = new cv.Mat();
+  let threshAdapt = new cv.Mat();
+  let threshOtsu = new cv.Mat();
+  let combined = new cv.Mat();
+  let cleanThresh = new cv.Mat();
+
   cv.cvtColor(warped, gray, cv.COLOR_RGB2GRAY);
-  cv.adaptiveThreshold(gray, thresh, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 31, 12);
+  cv.GaussianBlur(gray, blur, new cv.Size(5, 5), 0);
+
+  cv.adaptiveThreshold(blur, threshAdapt, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 41, 7);
+  cv.threshold(blur, threshOtsu, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
+
+  cv.bitwise_and(threshAdapt, threshOtsu, combined);
+
+  let kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(3, 3));
+  cv.morphologyEx(combined, cleanThresh, cv.MORPH_OPEN, kernel);
 
   // 【重なり防壁②】白地チェックゾーン（下部余白）に別の紙の縁や影が乗っていないか
   const blankRect = new cv.Rect(Math.round(WARP_W * 0.25), Math.round(WARP_H * 0.87), Math.round(WARP_W * 0.50), Math.round(WARP_H * 0.05));
-  let blankRoi = thresh.roi(blankRect);
+  let blankRoi = cleanThresh.roi(blankRect);
   const blankNoiseRatio = cv.countNonZero(blankRoi) / (blankRect.width * blankRect.height);
   blankRoi.delete();
-  if (blankNoiseRatio > 0.08) {
-    srcTri.delete(); dstTri.delete(); M.delete(); gray.delete(); thresh.delete();
+
+  if (blankNoiseRatio > 0.12) {
+    srcTri.delete(); dstTri.delete(); M.delete();
+    gray.delete(); blur.delete(); threshAdapt.delete(); threshOtsu.delete();
+    combined.delete(); cleanThresh.delete(); kernel.delete();
     return { overlapped: true, warpedMat: warped };
   }
 
-  // 4列それぞれの塗りつぶし率を計算
+  // 4列それぞれの塗りつぶし率を計算（枠線を避けるため内側62%をサンプリング）
   const colScores = [[], [], [], []];
   for (let c = 0; c < 4; c++) {
     const maxRow = (c === 0 || c === 2) ? 5 : 10;
     for (let r = 0; r < maxRow; r++) {
       const cx = WARP_W * COL_X_RATIOS[c];
       const cy = WARP_H * ROW_Y_RATIOS[r];
-      const bw = WARP_W * BOX_W_RATIO * 0.7;
-      const bh = WARP_H * BOX_H_RATIO * 0.7;
+      const bw = WARP_W * BOX_W_RATIO * 0.62;
+      const bh = WARP_H * BOX_H_RATIO * 0.62;
       const rect = new cv.Rect(Math.round(cx - bw / 2), Math.round(cy - bh / 2), Math.round(bw), Math.round(bh));
-      let roi = thresh.roi(rect);
+      let roi = cleanThresh.roi(rect);
       const fillRatio = cv.countNonZero(roi) / (rect.width * rect.height);
       roi.delete();
       colScores[c].push({ digit: r, score: fillRatio });
     }
   }
 
-  srcTri.delete(); dstTri.delete(); M.delete(); gray.delete(); thresh.delete();
+  srcTri.delete(); dstTri.delete(); M.delete();
+  gray.delete(); blur.delete(); threshAdapt.delete(); threshOtsu.delete();
+  combined.delete(); cleanThresh.delete(); kernel.delete();
 
   const d1_10 = judgeDigit(colScores[0], true);
   const d1_01 = judgeDigit(colScores[1], false);
@@ -411,13 +436,18 @@ function judgeDigit(scores, allowBlankAsZero) {
   const sorted = [...scores].sort((a, b) => b.score - a.score);
   const top = sorted[0];
   const second = sorted[1];
-  if (top.score < 0.18) {
+
+  // 1番濃い枠でも 25% 未満なら未記入とみなす
+  if (top.score < 0.25) {
     if (allowBlankAsZero) return { digit: 0, err: null };
     return { digit: null, err: "未記入または薄塗り" };
   }
-  if ((top.score - second.score) < 0.12) {
-    return { digit: top.digit, err: "複数マーク疑い" };
+
+  // 2番目に濃い枠も「25%以上塗られている」かつ「1番目の半分以上の濃さがある」時だけ複数マーク疑いとする
+  if (second.score >= 0.25 && second.score >= top.score * 0.55) {
+    return { digit: top.digit, err: `複数マーク疑い(${top.digit}と${second.digit})` };
   }
+
   return { digit: top.digit, err: null };
 }
 
