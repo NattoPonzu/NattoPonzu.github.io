@@ -50,7 +50,7 @@
 <body>
 
 <header>
-  <h1>ARマークシート投票リーダー</h1>
+  <h1>マークシートリーダー</h1>
   <div class="header-actions">
     <span class="badge" id="countBadge">集計済: 0 票</span>
     <button class="btn btn-sub" style="padding:5px 10px;" onclick="exportCSV()">CSV保存</button>
@@ -88,11 +88,11 @@
         <h3 id="modalTitle" style="margin:0 0 8px 0;">投票内容の確認・修正</h3>
         <div id="modalErrorBox" class="error-msg"></div>
         <div class="form-row">
-          <label for="selectFirst">【回答欄1】作品番号 (01 〜 50)</label>
+          <label for="selectFirst">【回答欄1】ID (01 〜 50)</label>
           <select id="selectFirst"></select>
         </div>
         <div class="form-row">
-          <label for="selectSecond">【回答欄2】作品番号 (01 〜 50)</label>
+          <label for="selectSecond">【回答欄2】ID (01 〜 50)</label>
           <select id="selectSecond"></select>
         </div>
       </div>
@@ -824,11 +824,11 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   if (d2_10.err) errors2.push("回答欄2(10の位): " + d2_10.err);
   if (d2_01.err) errors2.push("回答欄2(1の位): " + d2_01.err);
 
-  if (first !== null && (first < 1 || first > MAX_CANDIDATES)) errors1.push(`回答欄1の番号(${first})が範囲外(01〜${MAX_CANDIDATES})`);
-  if (second !== null && (second < 1 || second > MAX_CANDIDATES)) errors2.push(`回答欄2の番号(${second})が範囲外(01〜${MAX_CANDIDATES})`);
+  if (first !== null && (first < 1 || first > MAX_CANDIDATES)) errors1.push(`回答欄1のID(${first})が範囲外(01〜${MAX_CANDIDATES})`);
+  if (second !== null && (second < 1 || second > MAX_CANDIDATES)) errors2.push(`回答欄2のID(${second})が範囲外(01〜${MAX_CANDIDATES})`);
   if (first !== null && second !== null && first === second) {
-    errors1.push(`回答欄1と回答欄2が同じ番号(${first})です`);
-    errors2.push(`回答欄1と回答欄2が同じ番号(${second})です`);
+    errors1.push(`回答欄1と回答欄2が同じID(${first})です`);
+    errors2.push(`回答欄1と回答欄2が同じID(${second})です`);
   }
 
   const allErrors = [...errors1, ...errors2];
@@ -954,7 +954,7 @@ function saveModalVote() {
   const f = parseInt(document.getElementById("selectFirst").value, 10);
   const s = parseInt(document.getElementById("selectSecond").value, 10);
   if (!f || !s) { alert("回答欄1と回答欄2の両方を選択してください。"); return; }
-  if (f === s) { alert("回答欄1と回答欄2に同じ作品は選べません。"); return; }
+  if (f === s) { alert("回答欄1と回答欄2に同じIDは選べません。"); return; }
   const id = currentEditingSheet.sheetId;
   const prevTimestamp = votesDB[id]?.timestamp || Date.now();
   lastOverlayCache[id] = {
@@ -1058,14 +1058,14 @@ function renderSidePanels() {
   const stats = {};
   for (let i = 1; i <= MAX_CANDIDATES; i++) stats[i] = { id: i, firstCnt: 0, secondCnt: 0, pts: 0 };
   list.forEach(v => {
-    if (stats[v.first]) { stats[v.first].firstCnt++; stats[v.first].pts += 2; }
+    if (stats[v.first]) { stats[v.first].firstCnt++; stats[v.first].pts += 1; }
     if (stats[v.second]) { stats[v.second].secondCnt++; stats[v.second].pts += 1; }
   });
   const ranked = Object.values(stats).sort((a, b) => b.pts - a.pts || b.firstCnt - a.firstCnt);
 
   document.getElementById("rankingPanel").innerHTML = `
     <table>
-      <thead><tr><th>順位</th><th>作品番号</th><th>回答欄1票</th><th>回答欄2票</th><th>総合点(2pt/1pt)</th></tr></thead>
+      <thead><tr><th>順位</th><th>ID</th><th>回答欄1</th><th>回答欄2</th><th>総合点</th></tr></thead>
       <tbody>
         ${ranked.map((r, i) => `
           <tr>
@@ -1073,7 +1073,7 @@ function renderSidePanels() {
             <td><b>${String(r.id).padStart(2, "0")} 番</b></td>
             <td>${r.firstCnt}</td>
             <td>${r.secondCnt}</td>
-            <td><b>${r.pts} pt</b></td>
+            <td><b>${r.pts}</b></td>
           </tr>
         `).join("")}
       </tbody>
@@ -1084,7 +1084,7 @@ function renderSidePanels() {
 function exportCSV() {
   // 読み取り順（古い順）でCSV出力
   const list = Object.values(votesDB).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-  let csv = "\uFEFFSheetID,回答欄1作品番号,回答欄2作品番号,読み取り時刻\n";
+  let csv = "\uFEFFSheetID,回答欄1ID,回答欄2ID,読み取り時刻\n";
   list.forEach(v => {
     csv += `${v.sheetId},${v.first},${v.second},"${v.time}"\n`;
   });
