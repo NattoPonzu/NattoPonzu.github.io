@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ARマークシート投票リーダー（3フレーム連続一致・高速高精度版）</title>
+<title>ARマークシート投票リーダー（影補正・高速高精度版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
@@ -483,6 +483,7 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
       continue;
     }
 
+    // 3フレーム連続一致で確定時のみJPEG化（読み取り数字オーバーレイ付き）
     delete stabilityBuffer[sheetId];
     const imgDataUrl = result.warpedMat ? buildAnnotatedDataUrl(result.warpedMat, overlayInfo) : "";
     if (result.warpedMat) result.warpedMat.delete();
@@ -532,6 +533,38 @@ function computeSharpness(grayMat) {
 
   roi.delete(); lap.delete(); mean.delete(); stddev.delete();
   return variance;
+}
+
+// 影・照明ムラを除去して紙面の反射率を均一化する（モルフォロジー閉処理による背景除算）
+function normalizeIllumination(grayMat) {
+  const smallW = Math.round(WARP_W / 2);
+  const smallH = Math.round(WARP_H / 2);
+  const smallGray = new cv.Mat();
+  cv.resize(grayMat, smallGray, new cv.Size(smallW, smallH), 0, 0, cv.INTER_AREA);
+
+  // 楕円枠(約11x7px @ 1/2スケール)を完全に消し、影の輪郭は残すサイズの構造要素
+  const kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(13, 13));
+  const bgSmall = new cv.Mat();
+  cv.morphologyEx(smallGray, bgSmall, cv.MORPH_CLOSE, kernel);
+  cv.GaussianBlur(bgSmall, bgSmall, new cv.Size(5, 5), 0);
+
+  const bgFull = new cv.Mat();
+  cv.resize(bgSmall, bgFull, new cv.Size(WARP_W, WARP_H), 0, 0, cv.INTER_LINEAR);
+
+  const norm = new cv.Mat();
+  cv.divide(grayMat, bgFull, norm, 255.0);
+
+  smallGray.delete();
+  kernel.delete();
+  bgSmall.delete();
+  bgFull.delete();
+  return norm;
+}
+
+function getMedian(arr) {
+  const s = [...arr].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
 function evaluateSheet(rgbMat, pts, otherMarkers) {
@@ -589,10 +622,14 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
     return { overlapped: false, blurry: true, warpedMat: warped };
   }
 
+  // 影による濃淡差を除去してから軽微なノイズ平滑化
+  const norm = normalizeIllumination(gray);
   const blur = new cv.Mat();
-  cv.GaussianBlur(gray, blur, new cv.Size(3, 3), 0);
+  cv.GaussianBlur(norm, blur, new cv.Size(3, 3), 0);
 
+  const rowPitchPx = WARP_H * 0.050;
   const colScores = [[], [], [], []];
+
   for (let c = 0; c < 4; c++) {
     const maxRow = (c === 0 || c === 2) ? 5 : 10;
     const [wxLeft, wxRight] = COL_WHITE_PAIRS[c];
@@ -601,8 +638,8 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
       const cx = WARP_W * COL_X_RATIOS[c];
       const cy = WARP_H * ROW_Y_RATIOS[r];
 
-      const bw = Math.max(5, Math.round(WARP_W * BOX_W_RATIO * 0.74));
-      const bh = Math.max(5, Math.round(WARP_H * BOX_H_RATIO * 0.74));
+      const bw = Math.max(5, Math.round(WARP_W * BOX_W_RATIO * 0.76));
+      const bh = Math.max(5, Math.round(WARP_H * BOX_H_RATIO * 0.76));
       const bx0 = Math.max(0, Math.round(cx - bw / 2));
       const by0 = Math.max(0, Math.round(cy - bh / 2));
       const safeW = Math.min(bw, WARP_W - bx0);
@@ -612,15 +649,33 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
       const boxRoi = blur.roi(boxRect);
       const boxMean = cv.mean(boxRoi)[0];
 
-      const ww = 9;
+      // 周囲4方向（左右＋上下行間）の白地から中央値を取得し、影の境界による偏りを防止
+      const ww = 7;
+      const whiteSamples = [];
       const wRectL = new cv.Rect(Math.max(0, Math.round(WARP_W * wxLeft - ww / 2)), by0, ww, safeH);
       const wRectR = new cv.Rect(Math.min(WARP_W - ww, Math.round(WARP_W * wxRight - ww / 2)), by0, ww, safeH);
-
       const wRoiL = blur.roi(wRectL);
       const wRoiR = blur.roi(wRectR);
-      const whiteMean = Math.max(cv.mean(wRoiL)[0], cv.mean(wRoiR)[0]);
+      whiteSamples.push(cv.mean(wRoiL)[0], cv.mean(wRoiR)[0]);
       wRoiL.delete();
       wRoiR.delete();
+
+      if (r > 0) {
+        const yTopGap = Math.max(0, Math.round(cy - rowPitchPx * 0.5 - 3));
+        const wRectT = new cv.Rect(bx0, yTopGap, safeW, 6);
+        const wRoiT = blur.roi(wRectT);
+        whiteSamples.push(cv.mean(wRoiT)[0]);
+        wRoiT.delete();
+      }
+      if (r < 9) {
+        const yBotGap = Math.min(WARP_H - 6, Math.round(cy + rowPitchPx * 0.5 - 3));
+        const wRectB = new cv.Rect(bx0, yBotGap, safeW, 6);
+        const wRoiB = blur.roi(wRectB);
+        whiteSamples.push(cv.mean(wRoiB)[0]);
+        wRoiB.delete();
+      }
+
+      const whiteMean = getMedian(whiteSamples);
 
       const inkThresh = Math.max(0, whiteMean - 18);
       let darkPx = 0;
@@ -639,12 +694,12 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
     }
   }
 
-  srcTri.delete(); dstTri.delete(); M.delete(); gray.delete(); blur.delete();
+  srcTri.delete(); dstTri.delete(); M.delete(); gray.delete(); norm.delete(); blur.delete();
 
-  const d1_10 = judgeDigitByLocalWhite(colScores[0]);
-  const d1_01 = judgeDigitByLocalWhite(colScores[1]);
-  const d2_10 = judgeDigitByLocalWhite(colScores[2]);
-  const d2_01 = judgeDigitByLocalWhite(colScores[3]);
+  const d1_10 = judgeDigitByColumnBaseline(colScores[0]);
+  const d1_01 = judgeDigitByColumnBaseline(colScores[1]);
+  const d2_10 = judgeDigitByColumnBaseline(colScores[2]);
+  const d2_01 = judgeDigitByColumnBaseline(colScores[3]);
 
   const first = (d1_10.digit !== null && d1_01.digit !== null) ? d1_10.digit * 10 + d1_01.digit : null;
   const second = (d2_10.digit !== null && d2_01.digit !== null) ? d2_10.digit * 10 + d2_01.digit : null;
@@ -677,17 +732,26 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   };
 }
 
-function judgeDigitByLocalWhite(scores) {
-  const sorted = [...scores].sort((a, b) => b.score - a.score);
+// 列内の未記入ベースライン（中央値）を基準に、斜線・塗りつぶしを安定判定する
+function judgeDigitByColumnBaseline(scores) {
+  const baseline = getMedian(scores.map(s => s.score));
+  const withExcess = scores.map(s => ({
+    ...s,
+    excess: s.score - baseline
+  }));
+
+  const sorted = [...withExcess].sort((a, b) => b.excess - a.excess);
   const top = sorted[0];
   const second = sorted[1];
 
-  const hasMark = (top.meanDelta >= 9.0) || (top.darkRatio >= 0.16 && top.score >= 10.0);
+  // 未記入枠の印刷数字(0〜9)のばらつきを超えた「加筆分」があるか判定（斜線 '/' にも対応）
+  const hasMark = (top.excess >= 6.5) && (top.meanDelta >= 8.0 || top.darkRatio >= 0.14);
   if (!hasMark) {
-    return { digit: null, err: `未記入または極薄(差:${Math.round(top.meanDelta)})` };
+    return { digit: null, err: `未記入または極薄(加筆差:${Math.round(top.excess)})` };
   }
 
-  if (second && second.score >= 15.0 && second.score >= top.score * 0.65) {
+  // 2番目もベースラインより明確に濃い場合のみ複数マークとみなす
+  if (second && second.excess >= 6.5 && second.excess >= top.excess * 0.55) {
     return { digit: top.digit, err: `複数マーク疑い(${top.digit}と${second.digit})` };
   }
 
