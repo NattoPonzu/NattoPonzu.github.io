@@ -3,14 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ARマークシート投票リーダー（影補正・高速高精度版）</title>
+<title>ARマークシート投票リーダー（影補正・デバッグ画像保存対応版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
   body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-  header { padding: 10px 16px; background: #1a1a1a; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; }
-  header h1 { font-size: 16px; margin: 0; }
-  .badge { background: #333; padding: 4px 10px; border-radius: 12px; font-size: 13px; font-weight: bold; color: var(--accent); }
+  header { padding: 10px 16px; background: #1a1a1a; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; gap: 8px; }
+  header h1 { font-size: 16px; margin: 0; white-space: nowrap; }
+  .header-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .badge { background: #333; padding: 4px 10px; border-radius: 12px; font-size: 13px; font-weight: bold; color: var(--accent); white-space: nowrap; }
   main { display: flex; flex: 1; overflow: hidden; }
   .camera-pane { flex: 1.3; position: relative; background: #000; display: flex; align-items: center; justify-content: center; }
   video { display: none; }
@@ -21,19 +22,22 @@
   .tab { flex: 1; padding: 10px; text-align: center; background: #181818; border: none; color: #aaa; font-weight: bold; cursor: pointer; }
   .tab.active { background: var(--card); color: var(--accent); border-bottom: 2px solid var(--accent); }
   .panel-content { flex: 1; overflow-y: auto; padding: 12px; }
-  .vote-item { display: flex; align-items: center; justify-content: space-between; background: #262626; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 14px; }
-  .vote-item img { width: 48px; height: 64px; object-fit: cover; border-radius: 4px; border: 1px solid #444; margin-right: 10px; }
-  .vote-info { flex: 1; }
-  .btn { padding: 6px 12px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 13px; }
-  .btn-edit { background: #3b82f6; color: white; margin-right: 4px; }
+  .vote-item { display: flex; align-items: center; justify-content: space-between; background: #262626; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 14px; gap: 6px; }
+  .vote-item img { width: 48px; height: 64px; object-fit: cover; border-radius: 4px; border: 1px solid #444; margin-right: 4px; cursor: pointer; }
+  .vote-info { flex: 1; min-width: 0; }
+  .vote-btns { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+  .btn { padding: 6px 10px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 12px; white-space: nowrap; }
+  .btn-debug { background: #0284c7; color: white; }
+  .btn-debug.on { background: #00e676; color: #000; }
+  .btn-edit { background: #3b82f6; color: white; }
   .btn-del { background: #ef4444; color: white; }
   .btn-primary { background: var(--accent); color: #000; padding: 10px 16px; width: 100%; font-size: 15px; }
-  .btn-sub { background: #444; color: white; padding: 10px 16px; }
+  .btn-sub { background: #444; color: white; padding: 8px 12px; font-size: 13px; }
   .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: none; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
-  .modal { background: #222; border-radius: 12px; max-width: 720px; width: 100%; padding: 20px; border: 1px solid #444; display: flex; gap: 20px; }
-  .modal-img-box { flex: 1.1; text-align: center; }
-  .modal-img-box img { max-width: 100%; max-height: 400px; border: 2px solid #555; border-radius: 6px; }
-  .modal-form { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+  .modal { background: #222; border-radius: 12px; max-width: 760px; width: 100%; padding: 20px; border: 1px solid #444; display: flex; gap: 20px; }
+  .modal-img-box { flex: 1.15; text-align: center; display: flex; flex-direction: column; align-items: center; }
+  .modal-img-box img { max-width: 100%; max-height: 380px; border: 2px solid #555; border-radius: 6px; }
+  .img-switch-bar { display: flex; gap: 6px; margin-bottom: 8px; width: 100%; justify-content: center; }
   .error-msg { background: rgba(255, 82, 82, 0.2); border: 1px solid var(--warn); color: #ff8a80; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; }
   .form-row { margin-bottom: 14px; }
   .form-row label { display: block; font-size: 13px; color: #bbb; margin-bottom: 4px; }
@@ -47,9 +51,10 @@
 
 <header>
   <h1>ARマークシート投票リーダー</h1>
-  <div>
+  <div class="header-actions">
     <span class="badge" id="countBadge">集計済: 0 票</span>
-    <button class="btn btn-sub" style="margin-left:8px; padding:5px 10px;" onclick="exportCSV()">CSV保存</button>
+    <button class="btn btn-debug" id="autoDebugBtn" onclick="toggleAutoDebugSave()">デバッグ自動保存: OFF</button>
+    <button class="btn btn-sub" onclick="exportCSV()">CSV保存</button>
   </div>
 </header>
 
@@ -72,7 +77,11 @@
 <div class="modal-backdrop" id="editModal">
   <div class="modal">
     <div class="modal-img-box">
-      <div style="font-size:12px; color:#aaa; margin-bottom:4px;">補正済みスキャン画像（上の連枠数字と照合してください）</div>
+      <div class="img-switch-bar">
+        <button class="btn btn-sub" id="btnShowNormalImg" onclick="setModalImageMode('normal')">補正スキャン画像</button>
+        <button class="btn btn-sub" id="btnShowDebugImg" onclick="setModalImageMode('debug')">判定用処理画像</button>
+        <button class="btn btn-debug" onclick="downloadCurrentModalImage()">この画像を保存</button>
+      </div>
       <img id="modalPreviewImg" src="" alt="スキャン画像">
     </div>
     <div class="modal-form">
@@ -138,6 +147,8 @@ let votesDB = JSON.parse(localStorage.getItem("ar_votes_db_v6") || "{}");
 let isPaused = false;
 let isBusy = false;
 let currentEditingSheet = null;
+let currentModalImageMode = "debug";
+let autoDebugSave = false;
 let cvReady = false;
 let dictionary, detectorParams, detector;
 
@@ -148,6 +159,31 @@ const procCtx = procCanvas.getContext("2d", { willReadFrequently: true });
 const stabilityBuffer = {};
 // 確定済み・直近読み取りのオーバーレイキャッシュ
 const lastOverlayCache = {};
+
+function toggleAutoDebugSave() {
+  autoDebugSave = !autoDebugSave;
+  const btn = document.getElementById("autoDebugBtn");
+  btn.textContent = `デバッグ自動保存: ${autoDebugSave ? "ON" : "OFF"}`;
+  btn.classList.toggle("on", autoDebugSave);
+}
+
+function downloadDataUrl(dataUrl, filename) {
+  if (!dataUrl) return;
+  const a = document.createElement("a");
+  a.href = dataUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function downloadDebugImageById(sheetId) {
+  const v = votesDB[sheetId];
+  if (!v) return;
+  const url = v.debugImgDataUrl || v.imgDataUrl;
+  const padId = String(sheetId).padStart(3, "0");
+  downloadDataUrl(url, `debug_ID${padId}_processed.jpg`);
+}
 
 function initSelects() {
   ["selectFirst", "selectSecond"].forEach(id => {
@@ -292,6 +328,63 @@ function projectWarpedPoint(invH, u, v) {
   };
 }
 
+// 認識したマーク部分に枠を描画する（カメラ映像・保存画像の共通処理）
+function drawDetectedMarkBoxes(canvas, invH, info, showSampleBox = false) {
+  if (!invH || !info || !info.colMarks) return;
+  const ctx = canvas.getContext("2d");
+  ctx.save();
+
+  // 外枠サイズ（楕円マークを囲む枠）
+  const outerW = WARP_W * BOX_W_RATIO * 1.22;
+  const outerH = WARP_H * BOX_H_RATIO * 1.32;
+
+  // 実際のサンプリング領域サイズ（デバッグ表示用）
+  const sampleW = Math.max(5, Math.round(WARP_W * BOX_W_RATIO * 0.76));
+  const sampleH = Math.max(5, Math.round(WARP_H * BOX_H_RATIO * 0.76));
+
+  info.colMarks.forEach((cm, colIdx) => {
+    const cx = WARP_W * COL_X_RATIOS[colIdx];
+    const hasColErr = (colIdx < 2) ? info.err1 : info.err2;
+
+    const drawBox = (digit, strokeColor, lineWidth, w, h) => {
+      if (digit === null || digit === undefined || digit < 0 || digit > 9) return;
+      const cy = WARP_H * ROW_Y_RATIOS[digit];
+      const p0 = projectWarpedPoint(invH, cx - w / 2, cy - h / 2);
+      const p1 = projectWarpedPoint(invH, cx + w / 2, cy - h / 2);
+      const p2 = projectWarpedPoint(invH, cx + w / 2, cy + h / 2);
+      const p3 = projectWarpedPoint(invH, cx - w / 2, cy + h / 2);
+
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = lineWidth;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.closePath();
+      ctx.stroke();
+    };
+
+    // 主に認識されたマーク枠
+    const mainColor = hasColErr ? "#ff5252" : "#00e676";
+    drawBox(cm.digit, mainColor, 3, outerW, outerH);
+
+    if (showSampleBox) {
+      drawBox(cm.digit, "#38bdf8", 1.2, sampleW, sampleH);
+    }
+
+    // 複数マーク疑いの第2候補枠
+    if (cm.secondDigit !== null && cm.secondDigit !== undefined) {
+      drawBox(cm.secondDigit, "#ffab40", 2.5, outerW, outerH);
+      if (showSampleBox) {
+        drawBox(cm.secondDigit, "#38bdf8", 1.2, sampleW, sampleH);
+      }
+    }
+  });
+
+  ctx.restore();
+}
+
 function drawReadNumbersAboveDigits(canvas, invH, info) {
   if (!invH || !info) return;
   const ctx = canvas.getContext("2d");
@@ -347,8 +440,36 @@ function buildAnnotatedDataUrl(warpedMat, info) {
   const fullCanvas = document.createElement("canvas");
   cv.imshow(fullCanvas, warpedMat);
   const identityH = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  drawDetectedMarkBoxes(fullCanvas, identityH, info, false);
   drawReadNumbersAboveDigits(fullCanvas, identityH, info);
   return fullCanvas.toDataURL("image/jpeg", 0.65);
+}
+
+// 判定に用いた処理済み画像（影除去＋平滑化後）に枠と読み取り数字を描画して保存用DataURLを生成
+function buildDebugProcessedDataUrl(debugGrayMat, info) {
+  const rgbaMat = new cv.Mat();
+  cv.cvtColor(debugGrayMat, rgbaMat, cv.COLOR_GRAY2RGBA);
+  const dbgCanvas = document.createElement("canvas");
+  cv.imshow(dbgCanvas, rgbaMat);
+  rgbaMat.delete();
+
+  const identityH = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  drawDetectedMarkBoxes(dbgCanvas, identityH, info, true);
+  drawReadNumbersAboveDigits(dbgCanvas, identityH, info);
+  return dbgCanvas.toDataURL("image/jpeg", 0.72);
+}
+
+function makeColMarksFromNumbers(first, second) {
+  const d1_10 = (first >= 0 && first <= 99) ? Math.floor(first / 10) : null;
+  const d1_01 = (first >= 0 && first <= 99) ? (first % 10) : null;
+  const d2_10 = (second >= 0 && second <= 99) ? Math.floor(second / 10) : null;
+  const d2_01 = (second >= 0 && second <= 99) ? (second % 10) : null;
+  return [
+    { digit: d1_10, secondDigit: null },
+    { digit: d1_01, secondDigit: null },
+    { digit: d2_10, secondDigit: null },
+    { digit: d2_01, secondDigit: null }
+  ];
 }
 
 function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
@@ -419,8 +540,10 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
         first: votesDB[sheetId].first,
         second: votesDB[sheetId].second,
         err1: false,
-        err2: false
+        err2: false,
+        colMarks: makeColMarksFromNumbers(votesDB[sheetId].first, votesDB[sheetId].second)
       };
+      drawDetectedMarkBoxes(displayCanvas, invH, cached, false);
       drawReadNumbersAboveDigits(displayCanvas, invH, cached);
       delete stabilityBuffer[sheetId];
       continue;
@@ -429,17 +552,22 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
     const otherMarkers = allMarkers.filter(m => m.sheetId !== sheetId);
     const result = evaluateSheet(rgb, orderedPts, otherMarkers);
 
+    const cleanupMats = () => {
+      if (result.warpedMat) result.warpedMat.delete();
+      if (result.debugMat) result.debugMat.delete();
+    };
+
     if (result.overlapped) {
       drawQuad(displayCanvas, dispPts, "#ffab40", `ID:${sheetId} 重なり検知（離してください）`);
       delete stabilityBuffer[sheetId];
-      if (result.warpedMat) result.warpedMat.delete();
+      cleanupMats();
       continue;
     }
 
     if (result.blurry) {
       drawQuad(displayCanvas, dispPts, "#ffab40", `ID:${sheetId} ピント調整中（再取得）`);
       delete stabilityBuffer[sheetId];
-      if (result.warpedMat) result.warpedMat.delete();
+      cleanupMats();
       continue;
     }
 
@@ -447,9 +575,11 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
       first: result.first,
       second: result.second,
       err1: result.err1,
-      err2: result.err2
+      err2: result.err2,
+      colMarks: result.colMarks
     };
     lastOverlayCache[sheetId] = overlayInfo;
+    drawDetectedMarkBoxes(displayCanvas, invH, overlayInfo, false);
     drawReadNumbersAboveDigits(displayCanvas, invH, overlayInfo);
 
     const sig = `${result.first}_${result.second}_${result.error || "OK"}`;
@@ -463,13 +593,13 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
         lastPts: orderedPts.map(p => ({ x: p.x, y: p.y }))
       };
       drawQuad(displayCanvas, dispPts, "#38bdf8", `ID:${sheetId} 読取中 (1/${REQUIRED_STABLE_FRAMES})...`);
-      if (result.warpedMat) result.warpedMat.delete();
+      cleanupMats();
       continue;
     }
 
     if ((now - buf.lastTime) < MIN_FRAME_INTERVAL_MS) {
       drawQuad(displayCanvas, dispPts, "#38bdf8", `ID:${sheetId} 読取中 (${buf.count}/${REQUIRED_STABLE_FRAMES})...`);
-      if (result.warpedMat) result.warpedMat.delete();
+      cleanupMats();
       continue;
     }
 
@@ -479,14 +609,20 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
 
     if (buf.count < REQUIRED_STABLE_FRAMES) {
       drawQuad(displayCanvas, dispPts, "#38bdf8", `ID:${sheetId} 確認中 (${buf.count}/${REQUIRED_STABLE_FRAMES})...`);
-      if (result.warpedMat) result.warpedMat.delete();
+      cleanupMats();
       continue;
     }
 
-    // 3フレーム連続一致で確定時のみJPEG化（読み取り数字オーバーレイ付き）
+    // 3フレーム連続一致で確定時のみJPEG化（通常画像＋判定用処理画像）
     delete stabilityBuffer[sheetId];
     const imgDataUrl = result.warpedMat ? buildAnnotatedDataUrl(result.warpedMat, overlayInfo) : "";
-    if (result.warpedMat) result.warpedMat.delete();
+    const debugImgDataUrl = result.debugMat ? buildDebugProcessedDataUrl(result.debugMat, overlayInfo) : "";
+    cleanupMats();
+
+    if (autoDebugSave && debugImgDataUrl) {
+      const padId = String(sheetId).padStart(3, "0");
+      downloadDataUrl(debugImgDataUrl, `debug_ID${padId}_processed.jpg`);
+    }
 
     if (result.error) {
       drawQuad(displayCanvas, dispPts, "#ff5252", `ID:${sheetId} 要確認`);
@@ -496,6 +632,7 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
         first: result.first,
         second: result.second,
         imgDataUrl,
+        debugImgDataUrl,
         error: result.error
       });
       break;
@@ -506,6 +643,7 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
         first: result.first,
         second: result.second,
         imgDataUrl,
+        debugImgDataUrl,
         time: new Date().toLocaleTimeString()
       };
       saveDB();
@@ -542,7 +680,6 @@ function normalizeIllumination(grayMat) {
   const smallGray = new cv.Mat();
   cv.resize(grayMat, smallGray, new cv.Size(smallW, smallH), 0, 0, cv.INTER_AREA);
 
-  // 楕円枠(約11x7px @ 1/2スケール)を完全に消し、影の輪郭は残すサイズの構造要素
   const kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(13, 13));
   const bgSmall = new cv.Mat();
   cv.morphologyEx(smallGray, bgSmall, cv.MORPH_CLOSE, kernel);
@@ -606,7 +743,7 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
     otherPtsMat.delete(); warpedOtherPts.delete();
     if (isInside) {
       srcTri.delete(); dstTri.delete(); M.delete();
-      return { overlapped: true, blurry: false, warpedMat: null };
+      return { overlapped: true, blurry: false, warpedMat: null, debugMat: null };
     }
   }
 
@@ -619,10 +756,10 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   const sharpness = computeSharpness(gray);
   if (sharpness < BLUR_SHARPNESS_THRESHOLD) {
     srcTri.delete(); dstTri.delete(); M.delete(); gray.delete();
-    return { overlapped: false, blurry: true, warpedMat: warped };
+    return { overlapped: false, blurry: true, warpedMat: warped, debugMat: null };
   }
 
-  // 影による濃淡差を除去してから軽微なノイズ平滑化
+  // 影による濃淡差を除去してから軽微なノイズ平滑化（この blur が判定用画像）
   const norm = normalizeIllumination(gray);
   const blur = new cv.Mat();
   cv.GaussianBlur(norm, blur, new cv.Size(3, 3), 0);
@@ -649,7 +786,6 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
       const boxRoi = blur.roi(boxRect);
       const boxMean = cv.mean(boxRoi)[0];
 
-      // 周囲4方向（左右＋上下行間）の白地から中央値を取得し、影の境界による偏りを防止
       const ww = 7;
       const whiteSamples = [];
       const wRectL = new cv.Rect(Math.max(0, Math.round(WARP_W * wxLeft - ww / 2)), by0, ww, safeH);
@@ -694,7 +830,7 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
     }
   }
 
-  srcTri.delete(); dstTri.delete(); M.delete(); gray.delete(); norm.delete(); blur.delete();
+  srcTri.delete(); dstTri.delete(); M.delete(); gray.delete(); norm.delete();
 
   const d1_10 = judgeDigitByColumnBaseline(colScores[0]);
   const d1_01 = judgeDigitByColumnBaseline(colScores[1]);
@@ -727,12 +863,18 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
     second,
     err1: errors1.length > 0,
     err2: errors2.length > 0,
+    colMarks: [
+      { digit: d1_10.digit, secondDigit: d1_10.secondDigit },
+      { digit: d1_01.digit, secondDigit: d1_01.secondDigit },
+      { digit: d2_10.digit, secondDigit: d2_10.secondDigit },
+      { digit: d2_01.digit, secondDigit: d2_01.secondDigit }
+    ],
     warpedMat: warped,
+    debugMat: blur,
     error: allErrors.length > 0 ? allErrors.join(" / ") : null
   };
 }
 
-// 列内の未記入ベースライン（中央値）を基準に、斜線・塗りつぶしを安定判定する
 function judgeDigitByColumnBaseline(scores) {
   const baseline = getMedian(scores.map(s => s.score));
   const withExcess = scores.map(s => ({
@@ -744,18 +886,16 @@ function judgeDigitByColumnBaseline(scores) {
   const top = sorted[0];
   const second = sorted[1];
 
-  // 未記入枠の印刷数字(0〜9)のばらつきを超えた「加筆分」があるか判定（斜線 '/' にも対応）
   const hasMark = (top.excess >= 6.5) && (top.meanDelta >= 8.0 || top.darkRatio >= 0.14);
   if (!hasMark) {
-    return { digit: null, err: `未記入または極薄(加筆差:${Math.round(top.excess)})` };
+    return { digit: null, secondDigit: null, err: `未記入または極薄(加筆差:${Math.round(top.excess)})` };
   }
 
-  // 2番目もベースラインより明確に濃い場合のみ複数マークとみなす
   if (second && second.excess >= 6.5 && second.excess >= top.excess * 0.55) {
-    return { digit: top.digit, err: `複数マーク疑い(${top.digit}と${second.digit})` };
+    return { digit: top.digit, secondDigit: second.digit, err: `複数マーク疑い(${top.digit}と${second.digit})` };
   }
 
-  return { digit: top.digit, err: null };
+  return { digit: top.digit, secondDigit: null, err: null };
 }
 
 function drawQuad(canvas, pts, color, label) {
@@ -773,7 +913,7 @@ function drawQuad(canvas, pts, color, label) {
   ctx.fillText(label, pts[0].x, pts[0].y - 12);
 }
 
-function openModalById(sheetId) {
+function openModalById(sheetId, initialMode = "normal") {
   const v = votesDB[sheetId];
   if (!v) return;
   openModal({
@@ -781,15 +921,40 @@ function openModalById(sheetId) {
     first: v.first,
     second: v.second,
     imgDataUrl: v.imgDataUrl || "",
+    debugImgDataUrl: v.debugImgDataUrl || "",
     error: null
-  });
+  }, initialMode);
 }
 
-function openModal(data) {
+function setModalImageMode(mode) {
+  if (!currentEditingSheet) return;
+  currentModalImageMode = mode;
+  const hasDebug = Boolean(currentEditingSheet.debugImgDataUrl);
+  const useDebug = (mode === "debug" && hasDebug);
+
+  document.getElementById("modalPreviewImg").src = useDebug
+    ? currentEditingSheet.debugImgDataUrl
+    : (currentEditingSheet.imgDataUrl || "");
+
+  document.getElementById("btnShowNormalImg").style.outline = !useDebug ? "2px solid #00e676" : "none";
+  document.getElementById("btnShowDebugImg").style.outline = useDebug ? "2px solid #00e676" : "none";
+}
+
+function downloadCurrentModalImage() {
+  if (!currentEditingSheet) return;
+  const padId = String(currentEditingSheet.sheetId).padStart(3, "0");
+  const isDebug = (currentModalImageMode === "debug" && currentEditingSheet.debugImgDataUrl);
+  const url = isDebug ? currentEditingSheet.debugImgDataUrl : currentEditingSheet.imgDataUrl;
+  const suffix = isDebug ? "processed" : "scan";
+  downloadDataUrl(url, `debug_ID${padId}_${suffix}.jpg`);
+}
+
+function openModal(data, initialMode = "debug") {
   isPaused = true;
   currentEditingSheet = data;
   document.getElementById("modalTitle").textContent = `Sheet ID: ${String(data.sheetId).padStart(3, "0")} の確認・修正`;
-  document.getElementById("modalPreviewImg").src = data.imgDataUrl || "";
+  setModalImageMode(data.debugImgDataUrl ? initialMode : "normal");
+
   const errBox = document.getElementById("modalErrorBox");
   if (data.error) {
     errBox.style.display = "block";
@@ -814,12 +979,19 @@ function saveModalVote() {
   if (!f || !s) { alert("1位と2位の両方を選択してください。"); return; }
   if (f === s) { alert("1位と2位に同じ作品は選べません。"); return; }
   const id = currentEditingSheet.sheetId;
-  lastOverlayCache[id] = { first: f, second: s, err1: false, err2: false };
+  lastOverlayCache[id] = {
+    first: f,
+    second: s,
+    err1: false,
+    err2: false,
+    colMarks: makeColMarksFromNumbers(f, s)
+  };
   votesDB[id] = {
     sheetId: id,
     first: f,
     second: s,
     imgDataUrl: currentEditingSheet.imgDataUrl,
+    debugImgDataUrl: currentEditingSheet.debugImgDataUrl || "",
     time: new Date().toLocaleTimeString() + " (修正済)"
   };
   saveDB();
@@ -838,7 +1010,22 @@ function saveDB() {
   try {
     localStorage.setItem("ar_votes_db_v6", JSON.stringify(votesDB));
   } catch (e) {
-    alert("ブラウザ保存容量がいっぱいです。CSV保存を実行してください。");
+    // 容量超過時は古い票のデバッグ用処理画像から順に削除して保存を継続
+    const sortedIds = Object.keys(votesDB).map(Number).sort((a, b) => a - b);
+    let freed = false;
+    for (const id of sortedIds) {
+      if (votesDB[id].debugImgDataUrl) {
+        delete votesDB[id].debugImgDataUrl;
+        freed = true;
+        try {
+          localStorage.setItem("ar_votes_db_v6", JSON.stringify(votesDB));
+          break;
+        } catch (e2) {}
+      }
+    }
+    if (!freed) {
+      alert("ブラウザ保存容量がいっぱいです。CSV保存を実行してください。");
+    }
   }
   renderSidePanels();
 }
@@ -858,13 +1045,14 @@ function renderSidePanels() {
   const hPanel = document.getElementById("historyPanel");
   hPanel.innerHTML = list.map(v => `
     <div class="vote-item">
-      <img src="${v.imgDataUrl}" alt="sheet">
+      <img src="${v.imgDataUrl}" alt="sheet" onclick="openModalById(${v.sheetId}, 'debug')" title="タップで処理画像を確認">
       <div class="vote-info">
         <div><strong>ID: ${String(v.sheetId).padStart(3, "0")}</strong> <span style="font-size:11px;color:#888;">${v.time}</span></div>
         <div style="margin-top:4px;">1位: <b>${String(v.first).padStart(2, "0")}番</b> ／ 2位: <b>${String(v.second).padStart(2, "0")}番</b></div>
       </div>
-      <div>
-        <button class="btn btn-edit" onclick="openModalById(${v.sheetId})">修正</button>
+      <div class="vote-btns">
+        <button class="btn btn-debug" onclick="downloadDebugImageById(${v.sheetId})">判定画像</button>
+        <button class="btn btn-edit" onclick="openModalById(${v.sheetId}, 'normal')">修正</button>
         <button class="btn btn-del" onclick="deleteVote(${v.sheetId})">削除</button>
       </div>
     </div>
