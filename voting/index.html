@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ARマークシート投票リーダー（影補正・デバッグ画像保存対応版）</title>
+<title>ARマークシート投票リーダー（影補正・高速高精度版）</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
   body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
   header { padding: 10px 16px; background: #1a1a1a; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; gap: 8px; }
   header h1 { font-size: 16px; margin: 0; white-space: nowrap; }
-  .header-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .header-actions { display: flex; align-items: center; gap: 8px; }
   .badge { background: #333; padding: 4px 10px; border-radius: 12px; font-size: 13px; font-weight: bold; color: var(--accent); white-space: nowrap; }
   main { display: flex; flex: 1; overflow: hidden; }
   .camera-pane { flex: 1.3; position: relative; background: #000; display: flex; align-items: center; justify-content: center; }
@@ -25,10 +25,9 @@
   .vote-item { display: flex; align-items: center; justify-content: space-between; background: #262626; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 14px; gap: 6px; }
   .vote-item img { width: 48px; height: 64px; object-fit: cover; border-radius: 4px; border: 1px solid #444; margin-right: 4px; cursor: pointer; }
   .vote-info { flex: 1; min-width: 0; }
-  .vote-btns { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-  .btn { padding: 6px 10px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 12px; white-space: nowrap; }
-  .btn-debug { background: #0284c7; color: white; }
-  .btn-debug.on { background: #00e676; color: #000; }
+  .vote-btns { display: flex; gap: 4px; }
+  .btn { padding: 6px 12px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 13px; white-space: nowrap; }
+  .btn-debug { background: #0284c7; color: white; font-size: 12px; padding: 6px 10px; }
   .btn-edit { background: #3b82f6; color: white; }
   .btn-del { background: #ef4444; color: white; }
   .btn-primary { background: var(--accent); color: #000; padding: 10px 16px; width: 100%; font-size: 15px; }
@@ -53,8 +52,7 @@
   <h1>ARマークシート投票リーダー</h1>
   <div class="header-actions">
     <span class="badge" id="countBadge">集計済: 0 票</span>
-    <button class="btn btn-debug" id="autoDebugBtn" onclick="toggleAutoDebugSave()">デバッグ自動保存: OFF</button>
-    <button class="btn btn-sub" onclick="exportCSV()">CSV保存</button>
+    <button class="btn btn-sub" style="padding:5px 10px;" onclick="exportCSV()">CSV保存</button>
   </div>
 </header>
 
@@ -148,7 +146,6 @@ let isPaused = false;
 let isBusy = false;
 let currentEditingSheet = null;
 let currentModalImageMode = "debug";
-let autoDebugSave = false;
 let cvReady = false;
 let dictionary, detectorParams, detector;
 
@@ -160,13 +157,6 @@ const stabilityBuffer = {};
 // 確定済み・直近読み取りのオーバーレイキャッシュ
 const lastOverlayCache = {};
 
-function toggleAutoDebugSave() {
-  autoDebugSave = !autoDebugSave;
-  const btn = document.getElementById("autoDebugBtn");
-  btn.textContent = `デバッグ自動保存: ${autoDebugSave ? "ON" : "OFF"}`;
-  btn.classList.toggle("on", autoDebugSave);
-}
-
 function downloadDataUrl(dataUrl, filename) {
   if (!dataUrl) return;
   const a = document.createElement("a");
@@ -175,14 +165,6 @@ function downloadDataUrl(dataUrl, filename) {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-}
-
-function downloadDebugImageById(sheetId) {
-  const v = votesDB[sheetId];
-  if (!v) return;
-  const url = v.debugImgDataUrl || v.imgDataUrl;
-  const padId = String(sheetId).padStart(3, "0");
-  downloadDataUrl(url, `debug_ID${padId}_processed.jpg`);
 }
 
 function initSelects() {
@@ -619,11 +601,6 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
     const debugImgDataUrl = result.debugMat ? buildDebugProcessedDataUrl(result.debugMat, overlayInfo) : "";
     cleanupMats();
 
-    if (autoDebugSave && debugImgDataUrl) {
-      const padId = String(sheetId).padStart(3, "0");
-      downloadDataUrl(debugImgDataUrl, `debug_ID${padId}_processed.jpg`);
-    }
-
     if (result.error) {
       drawQuad(displayCanvas, dispPts, "#ff5252", `ID:${sheetId} 要確認`);
       playBeep(330, 0.25);
@@ -1045,13 +1022,12 @@ function renderSidePanels() {
   const hPanel = document.getElementById("historyPanel");
   hPanel.innerHTML = list.map(v => `
     <div class="vote-item">
-      <img src="${v.imgDataUrl}" alt="sheet" onclick="openModalById(${v.sheetId}, 'debug')" title="タップで処理画像を確認">
+      <img src="${v.imgDataUrl}" alt="sheet" onclick="openModalById(${v.sheetId}, 'normal')" title="タップで詳細を確認">
       <div class="vote-info">
         <div><strong>ID: ${String(v.sheetId).padStart(3, "0")}</strong> <span style="font-size:11px;color:#888;">${v.time}</span></div>
         <div style="margin-top:4px;">1位: <b>${String(v.first).padStart(2, "0")}番</b> ／ 2位: <b>${String(v.second).padStart(2, "0")}番</b></div>
       </div>
       <div class="vote-btns">
-        <button class="btn btn-debug" onclick="downloadDebugImageById(${v.sheetId})">判定画像</button>
         <button class="btn btn-edit" onclick="openModalById(${v.sheetId}, 'normal')">修正</button>
         <button class="btn btn-del" onclick="deleteVote(${v.sheetId})">削除</button>
       </div>
