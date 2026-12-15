@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ARマークシート投票リーダー（影補正・高速高精度版）</title>
+<title>マークシートリーダー</title>
 <style>
   :root { --bg: #121212; --card: #1e1e1e; --accent: #00e676; --warn: #ff5252; --orange: #ffab40; --text: #f5f5f5; }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
@@ -22,6 +22,7 @@
   .tab { flex: 1; padding: 10px; text-align: center; background: #181818; border: none; color: #aaa; font-weight: bold; cursor: pointer; }
   .tab.active { background: var(--card); color: var(--accent); border-bottom: 2px solid var(--accent); }
   .panel-content { flex: 1; overflow-y: auto; padding: 12px; }
+  .history-toolbar { display: flex; justify-content: flex-end; margin-bottom: 10px; }
   .vote-item { display: flex; align-items: center; justify-content: space-between; background: #262626; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 14px; gap: 6px; }
   .vote-item img { width: 48px; height: 64px; object-fit: cover; border-radius: 4px; border: 1px solid #444; margin-right: 4px; cursor: pointer; }
   .vote-info { flex: 1; min-width: 0; }
@@ -87,11 +88,11 @@
         <h3 id="modalTitle" style="margin:0 0 8px 0;">投票内容の確認・修正</h3>
         <div id="modalErrorBox" class="error-msg"></div>
         <div class="form-row">
-          <label for="selectFirst">【1位】作品番号 (01 〜 50)</label>
+          <label for="selectFirst">【回答欄1】作品番号 (01 〜 50)</label>
           <select id="selectFirst"></select>
         </div>
         <div class="form-row">
-          <label for="selectSecond">【2位】作品番号 (01 〜 50)</label>
+          <label for="selectSecond">【回答欄2】作品番号 (01 〜 50)</label>
           <select id="selectSecond"></select>
         </div>
       </div>
@@ -120,8 +121,8 @@ const BOX_H_RATIO = 0.019;
 
 // 仮想座標(1240x1754)基準の記入マス直上Y座標比率
 const HANDWRITE_BOX_TOP_Y_RATIO = (1754.0 * 0.335 - (1754.0 * 0.050) / 2.0 - 82.0) / 1754.0;
-const TABLE1_CENTER_X_RATIO = (0.225 + 0.375) / 2.0; // 0.300（回答1の10の位・1の位の中央）
-const TABLE2_CENTER_X_RATIO = (0.675 + 0.825) / 2.0; // 0.750（回答2の10の位・1の位の中央）
+const TABLE1_CENTER_X_RATIO = (0.225 + 0.375) / 2.0; // 0.300（回答欄1の10の位・1の位の中央）
+const TABLE2_CENTER_X_RATIO = (0.675 + 0.825) / 2.0; // 0.750（回答欄2の10の位・1の位の中央）
 
 const COL_WHITE_PAIRS = [
   [0.180, 0.270],
@@ -200,6 +201,7 @@ function onOpenCvReady() {
 
 async function startCamera() {
   const video = document.getElementById("videoInput");
+  const banner = document.getElementById("statusBanner");
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -216,10 +218,12 @@ async function startCamera() {
     const refineParams = new cv.aruco_RefineParameters(10, 3, true);
     detector = new cv.aruco_ArucoDetector(dictionary, detectorParams, refineParams);
 
+    banner.style.display = "none";
     renderSidePanels();
     requestAnimationFrame(processFrame);
   } catch (err) {
-    document.getElementById("statusBanner").textContent = "カメラ起動エラー: HTTPS または localhost で開いてください (" + err.message + ")";
+    banner.style.display = "block";
+    banner.textContent = "カメラ起動エラー: HTTPS または localhost で開いてください (" + err.message + ")";
   }
 }
 
@@ -485,7 +489,6 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
   }
 
   const now = performance.now();
-  let detectedCount = 0;
 
   for (const [sheetIdStr, markers] of Object.entries(sheetGroups)) {
     if (markers.length !== 4) continue;
@@ -495,7 +498,6 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
     if (!orderedPts) continue;
 
     const dispPts = orderedPts.map(p => ({ x: p.x * displayScale, y: p.y * displayScale }));
-    detectedCount++;
 
     const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
     const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
@@ -621,15 +623,13 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
         second: result.second,
         imgDataUrl,
         debugImgDataUrl,
-        time: new Date().toLocaleTimeString()
+        time: new Date().toLocaleTimeString(),
+        timestamp: Date.now()
       };
       saveDB();
       playBeep(1046, 0.12);
     }
   }
-
-  document.getElementById("statusBanner").textContent =
-    detectedCount > 0 ? `${detectedCount} 枚の用紙を認識中（3フレーム連続一致で確定）` : "投票用紙をカメラに映してください（複数枚同時OK）";
 
   src.delete(); rgb.delete(); corners.delete(); ids.delete(); rejected.delete();
 }
@@ -819,16 +819,16 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
 
   const errors1 = [];
   const errors2 = [];
-  if (d1_10.err) errors1.push("1位(10の位): " + d1_10.err);
-  if (d1_01.err) errors1.push("1位(1の位): " + d1_01.err);
-  if (d2_10.err) errors2.push("2位(10の位): " + d2_10.err);
-  if (d2_01.err) errors2.push("2位(1の位): " + d2_01.err);
+  if (d1_10.err) errors1.push("回答欄1(10の位): " + d1_10.err);
+  if (d1_01.err) errors1.push("回答欄1(1の位): " + d1_01.err);
+  if (d2_10.err) errors2.push("回答欄2(10の位): " + d2_10.err);
+  if (d2_01.err) errors2.push("回答欄2(1の位): " + d2_01.err);
 
-  if (first !== null && (first < 1 || first > MAX_CANDIDATES)) errors1.push(`1位の番号(${first})が範囲外(01〜${MAX_CANDIDATES})`);
-  if (second !== null && (second < 1 || second > MAX_CANDIDATES)) errors2.push(`2位の番号(${second})が範囲外(01〜${MAX_CANDIDATES})`);
+  if (first !== null && (first < 1 || first > MAX_CANDIDATES)) errors1.push(`回答欄1の番号(${first})が範囲外(01〜${MAX_CANDIDATES})`);
+  if (second !== null && (second < 1 || second > MAX_CANDIDATES)) errors2.push(`回答欄2の番号(${second})が範囲外(01〜${MAX_CANDIDATES})`);
   if (first !== null && second !== null && first === second) {
-    errors1.push(`1位と2位が同じ番号(${first})です`);
-    errors2.push(`1位と2位が同じ番号(${second})です`);
+    errors1.push(`回答欄1と回答欄2が同じ番号(${first})です`);
+    errors2.push(`回答欄1と回答欄2が同じ番号(${second})です`);
   }
 
   const allErrors = [...errors1, ...errors2];
@@ -953,9 +953,10 @@ function closeModal() {
 function saveModalVote() {
   const f = parseInt(document.getElementById("selectFirst").value, 10);
   const s = parseInt(document.getElementById("selectSecond").value, 10);
-  if (!f || !s) { alert("1位と2位の両方を選択してください。"); return; }
-  if (f === s) { alert("1位と2位に同じ作品は選べません。"); return; }
+  if (!f || !s) { alert("回答欄1と回答欄2の両方を選択してください。"); return; }
+  if (f === s) { alert("回答欄1と回答欄2に同じ作品は選べません。"); return; }
   const id = currentEditingSheet.sheetId;
+  const prevTimestamp = votesDB[id]?.timestamp || Date.now();
   lastOverlayCache[id] = {
     first: f,
     second: s,
@@ -969,7 +970,8 @@ function saveModalVote() {
     second: s,
     imgDataUrl: currentEditingSheet.imgDataUrl,
     debugImgDataUrl: currentEditingSheet.debugImgDataUrl || "",
-    time: new Date().toLocaleTimeString() + " (修正済)"
+    time: new Date().toLocaleTimeString() + " (修正済)",
+    timestamp: prevTimestamp
   };
   saveDB();
   closeModal();
@@ -983,12 +985,22 @@ function deleteVote(sheetId) {
   }
 }
 
+function clearAllVotes() {
+  if (Object.keys(votesDB).length === 0) return;
+  if (confirm("すべての読み取り履歴を削除しますか？（削除するとすべての用紙を再スキャン可能になります）")) {
+    votesDB = {};
+    for (const key in lastOverlayCache) delete lastOverlayCache[key];
+    for (const key in stabilityBuffer) delete stabilityBuffer[key];
+    saveDB();
+  }
+}
+
 function saveDB() {
   try {
     localStorage.setItem("ar_votes_db_v6", JSON.stringify(votesDB));
   } catch (e) {
     // 容量超過時は古い票のデバッグ用処理画像から順に削除して保存を継続
-    const sortedIds = Object.keys(votesDB).map(Number).sort((a, b) => a - b);
+    const sortedIds = Object.keys(votesDB).sort((a, b) => (votesDB[a].timestamp || 0) - (votesDB[b].timestamp || 0));
     let freed = false;
     for (const id of sortedIds) {
       if (votesDB[id].debugImgDataUrl) {
@@ -1016,23 +1028,32 @@ function switchTab(tab) {
 }
 
 function renderSidePanels() {
-  const list = Object.values(votesDB).sort((a, b) => b.sheetId - a.sheetId);
+  // 読み取った時間順（新しい順）にソート
+  const list = Object.values(votesDB).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
   document.getElementById("countBadge").textContent = `集計済: ${list.length} 票`;
 
   const hPanel = document.getElementById("historyPanel");
-  hPanel.innerHTML = list.map(v => `
-    <div class="vote-item">
-      <img src="${v.imgDataUrl}" alt="sheet" onclick="openModalById(${v.sheetId}, 'normal')" title="タップで詳細を確認">
-      <div class="vote-info">
-        <div><strong>ID: ${String(v.sheetId).padStart(3, "0")}</strong> <span style="font-size:11px;color:#888;">${v.time}</span></div>
-        <div style="margin-top:4px;">1位: <b>${String(v.first).padStart(2, "0")}番</b> ／ 2位: <b>${String(v.second).padStart(2, "0")}番</b></div>
+  if (list.length > 0) {
+    hPanel.innerHTML = `
+      <div class="history-toolbar">
+        <button class="btn btn-del" onclick="clearAllVotes()">履歴全削除</button>
       </div>
-      <div class="vote-btns">
-        <button class="btn btn-edit" onclick="openModalById(${v.sheetId}, 'normal')">修正</button>
-        <button class="btn btn-del" onclick="deleteVote(${v.sheetId})">削除</button>
+    ` + list.map(v => `
+      <div class="vote-item">
+        <img src="${v.imgDataUrl}" alt="sheet" onclick="openModalById(${v.sheetId}, 'normal')" title="タップで詳細を確認">
+        <div class="vote-info">
+          <div><strong>ID: ${String(v.sheetId).padStart(3, "0")}</strong> <span style="font-size:11px;color:#888;">${v.time}</span></div>
+          <div style="margin-top:4px;">回答欄1: <b>${String(v.first).padStart(2, "0")}番</b> ／ 回答欄2: <b>${String(v.second).padStart(2, "0")}番</b></div>
+        </div>
+        <div class="vote-btns">
+          <button class="btn btn-edit" onclick="openModalById(${v.sheetId}, 'normal')">修正</button>
+          <button class="btn btn-del" onclick="deleteVote(${v.sheetId})">削除</button>
+        </div>
       </div>
-    </div>
-  `).join("") || "<p style='color:#777;text-align:center;'>まだ読み取りデータがありません</p>";
+    `).join("");
+  } else {
+    hPanel.innerHTML = "<p style='color:#777;text-align:center;'>まだ読み取りデータがありません</p>";
+  }
 
   const stats = {};
   for (let i = 1; i <= MAX_CANDIDATES; i++) stats[i] = { id: i, firstCnt: 0, secondCnt: 0, pts: 0 };
@@ -1044,7 +1065,7 @@ function renderSidePanels() {
 
   document.getElementById("rankingPanel").innerHTML = `
     <table>
-      <thead><tr><th>順位</th><th>作品番号</th><th>1位票</th><th>2位票</th><th>総合点(2pt/1pt)</th></tr></thead>
+      <thead><tr><th>順位</th><th>作品番号</th><th>回答欄1票</th><th>回答欄2票</th><th>総合点(2pt/1pt)</th></tr></thead>
       <tbody>
         ${ranked.map((r, i) => `
           <tr>
@@ -1061,8 +1082,9 @@ function renderSidePanels() {
 }
 
 function exportCSV() {
-  const list = Object.values(votesDB).sort((a, b) => a.sheetId - b.sheetId);
-  let csv = "\uFEFFSheetID,1位作品番号,2位作品番号,読み取り時刻\n";
+  // 読み取り順（古い順）でCSV出力
+  const list = Object.values(votesDB).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+  let csv = "\uFEFFSheetID,回答欄1作品番号,回答欄2作品番号,読み取り時刻\n";
   list.forEach(v => {
     csv += `${v.sheetId},${v.first},${v.second},"${v.time}"\n`;
   });
