@@ -80,11 +80,11 @@
         <h3 id="modalTitle" style="margin:0 0 8px 0;">投票内容の確認・修正</h3>
         <div id="modalErrorBox" class="error-msg"></div>
         <div class="form-row">
-          <label for="selectFirst">【1位】作品番号 (01 〜 40)</label>
+          <label for="selectFirst">【1位】作品番号 (01 〜 50)</label>
           <select id="selectFirst"></select>
         </div>
         <div class="form-row">
-          <label for="selectSecond">【2位】作品番号 (01 〜 40)</label>
+          <label for="selectSecond">【2位】作品番号 (01 〜 50)</label>
           <select id="selectSecond"></select>
         </div>
       </div>
@@ -98,9 +98,9 @@
 
 <script>
 // ==========================================
-// 定数・座標設定（ARvoting.py ベクターPDF 一体型2表版と完全同期）
+// 定数・座標設定（PythonベクターPDFレイアウトと完全同期）
 // ==========================================
-const MAX_CANDIDATES = 40;
+const MAX_CANDIDATES = 50;
 const WARP_W = 500;
 const WARP_H = 707; // A6比率 (1240 : 1754)
 const MARKER_CENTER_X_RATIO = 170 / 1240;
@@ -110,6 +110,12 @@ const COL_X_RATIOS = [0.225, 0.375, 0.675, 0.825];
 const ROW_Y_RATIOS = Array.from({length: 10}, (_, i) => 0.335 + i * 0.050);
 const BOX_W_RATIO = 0.044;
 const BOX_H_RATIO = 0.019;
+
+// 仮想座標(1240x1754)基準の記入マス直上Y座標比率:
+// row_pitch = 1754 * 0.050 = 87.7, y_grid_top = 1754*0.335 - 43.85 = 543.74, y_box_top = 543.74 - 82.0 = 461.74
+const HANDWRITE_BOX_TOP_Y_RATIO = (1754.0 * 0.335 - (1754.0 * 0.050) / 2.0 - 82.0) / 1754.0;
+const TABLE1_CENTER_X_RATIO = (0.225 + 0.375) / 2.0; // 0.300（回答1の10の位・1の位の中央）
+const TABLE2_CENTER_X_RATIO = (0.675 + 0.825) / 2.0; // 0.750（回答2の10の位・1の位の中央）
 
 const COL_WHITE_PAIRS = [
   [0.180, 0.270],
@@ -126,7 +132,7 @@ const REQUIRED_STABLE_FRAMES = 3;
 const MIN_FRAME_INTERVAL_MS = 45;
 const MAX_CORNER_SHIFT_PX = 22;
 
-// 検出処理用最大幅（高解像度カメラのダウンサンプリング上限）
+// 検出処理用最大幅
 const MAX_DETECT_WIDTH = 1120;
 
 let votesDB = JSON.parse(localStorage.getItem("ar_votes_db_v6") || "{}");
@@ -141,6 +147,8 @@ const procCtx = procCanvas.getContext("2d", { willReadFrequently: true });
 
 // 連続フレーム安定化用バッファ
 const stabilityBuffer = {};
+// 確定済み・直近読み取りのオーバーレイキャッシュ
+const lastOverlayCache = {};
 
 function initSelects() {
   ["selectFirst", "selectSecond"].forEach(id => {
@@ -258,7 +266,6 @@ function sortFourCornersByOrientation(markers) {
   }
 
   if (ordered.includes(null)) {
-    // 角度ベースフォールバック（左上→右上→右下→左下）
     const byAngle = [...markers].sort((a, b) => {
       const angA = Math.atan2(a.center.y - gy, a.center.x - gx);
       const angB = Math.atan2(b.center.y - gy, b.center.x - gx);
@@ -276,6 +283,82 @@ function isPaperMoving(prevPts, currPts) {
     if (dist > MAX_CORNER_SHIFT_PX) return true;
   }
   return false;
+}
+
+function projectWarpedPoint(invH, u, v) {
+  const w = invH[6] * u + invH[7] * v + invH[8];
+  return {
+    x: (invH[0] * u + invH[1] * v + invH[2]) / w,
+    y: (invH[3] * u + invH[4] * v + invH[5]) / w
+  };
+}
+
+// 読み取った番号を「書いている数字（回答欄の記入マス）のすぐ上」に重ねて描画
+function drawReadNumbersAboveDigits(canvas, invH, info) {
+  if (!invH || !info) return;
+  const ctx = canvas.getContext("2d");
+  ctx.save();
+  ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+
+  const targets = [
+    {
+      cxRatio: TABLE1_CENTER_X_RATIO,
+      val: info.first,
+      hasErr: info.err1
+    },
+    {
+      cxRatio: TABLE2_CENTER_X_RATIO,
+      val: info.second,
+      hasErr: info.err2
+    }
+  ];
+
+  const vAnchor = WARP_H * HANDWRITE_BOX_TOP_Y_RATIO;
+
+  for (const t of targets) {
+    const u = WARP_W * t.cxRatio;
+    const pt = projectWarpedPoint(invH, u, vAnchor);
+
+    const label = (t.val !== null && t.val !== undefined)
+      ? String(t.val).padStart(2, "0")
+      : "??";
+    const color = t.hasErr || label === "??" ? "#ff5252" : "#00e676";
+
+    const metrics = ctx.measureText(label);
+    const padX = 8;
+    const boxW = Math.max(38, metrics.width + padX * 2);
+    const boxH = 26;
+    const bx = pt.x - boxW / 2;
+    const by = pt.y - boxH - 4;
+
+    ctx.fillStyle = "rgba(0, 0, 0, 0.86)";
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(bx, by, boxW, boxH, 6);
+    } else {
+      ctx.rect(bx, by, boxW, boxH);
+    }
+    ctx.fill();
+
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+
+    ctx.fillStyle = color;
+    ctx.fillText(label, pt.x, by + boxH - 3);
+  }
+
+  ctx.restore();
+}
+
+function buildAnnotatedDataUrl(warpedMat, info) {
+  const fullCanvas = document.createElement("canvas");
+  cv.imshow(fullCanvas, warpedMat);
+  const identityH = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  drawReadNumbersAboveDigits(fullCanvas, identityH, info);
+  return fullCanvas.toDataURL("image/jpeg", 0.65);
 }
 
 function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
@@ -321,8 +404,34 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
     const dispPts = orderedPts.map(p => ({ x: p.x * displayScale, y: p.y * displayScale }));
     detectedCount++;
 
+    const mOffX = WARP_W * MARKER_CENTER_X_RATIO;
+    const mOffY = WARP_H * MARKER_CENTER_Y_RATIO;
+    const dispSrcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+      dispPts[0].x, dispPts[0].y, dispPts[1].x, dispPts[1].y,
+      dispPts[2].x, dispPts[2].y, dispPts[3].x, dispPts[3].y
+    ]);
+    const dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+      mOffX, mOffY, WARP_W - mOffX, mOffY, WARP_W - mOffX, WARP_H - mOffY, mOffX, WARP_H - mOffY
+    ]);
+    const invM = cv.getPerspectiveTransform(dstTri, dispSrcTri);
+    const invH = [
+      invM.doubleAt(0, 0), invM.doubleAt(0, 1), invM.doubleAt(0, 2),
+      invM.doubleAt(1, 0), invM.doubleAt(1, 1), invM.doubleAt(1, 2),
+      invM.doubleAt(2, 0), invM.doubleAt(2, 1), invM.doubleAt(2, 2)
+    ];
+    dispSrcTri.delete();
+    dstTri.delete();
+    invM.delete();
+
     if (votesDB[sheetId]) {
       drawQuad(displayCanvas, dispPts, "#00e676", `ID:${sheetId} 済`);
+      const cached = lastOverlayCache[sheetId] || {
+        first: votesDB[sheetId].first,
+        second: votesDB[sheetId].second,
+        err1: false,
+        err2: false
+      };
+      drawReadNumbersAboveDigits(displayCanvas, invH, cached);
       delete stabilityBuffer[sheetId];
       continue;
     }
@@ -343,6 +452,15 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
       if (result.warpedMat) result.warpedMat.delete();
       continue;
     }
+
+    const overlayInfo = {
+      first: result.first,
+      second: result.second,
+      err1: result.err1,
+      err2: result.err2
+    };
+    lastOverlayCache[sheetId] = overlayInfo;
+    drawReadNumbersAboveDigits(displayCanvas, invH, overlayInfo);
 
     const sig = `${result.first}_${result.second}_${result.error || "OK"}`;
     const buf = stabilityBuffer[sheetId];
@@ -375,9 +493,9 @@ function detectAndReadSheets(smallCanvas, displayCanvas, displayScale) {
       continue;
     }
 
-    // 3フレーム連続一致で確定時のみJPEG化
+    // 3フレーム連続一致で確定時のみJPEG化（読み取り数字オーバーレイ付き）
     delete stabilityBuffer[sheetId];
-    const imgDataUrl = result.warpedMat ? matToDataUrl(result.warpedMat) : "";
+    const imgDataUrl = result.warpedMat ? buildAnnotatedDataUrl(result.warpedMat, overlayInfo) : "";
     if (result.warpedMat) result.warpedMat.delete();
 
     if (result.error) {
@@ -497,7 +615,6 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
     return { overlapped: true, blurry: false, warpedMat: warped };
   }
 
-  // 薄塗り・小さいマークを拾うため、平均輝度差と「白地より18以上暗い画素の割合」を併用
   const colScores = [[], [], [], []];
   for (let c = 0; c < 4; c++) {
     const maxRow = (c === 0 || c === 2) ? 5 : 10;
@@ -528,7 +645,6 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
       wRoiL.delete();
       wRoiR.delete();
 
-      // 枠内で白地より18以上暗くなっている画素の割合を計算
       const inkThresh = Math.max(0, whiteMean - 18);
       let darkPx = 0;
       const bData = boxRoi.data;
@@ -540,7 +656,6 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
 
       const darkRatio = pxCount > 0 ? (darkPx / pxCount) : 0;
       const meanDelta = Math.max(0, whiteMean - boxMean);
-      // 小さいマークでも局所的な暗さがあればスコアに加味
       const combinedScore = Math.max(meanDelta, darkRatio * 55);
 
       colScores[c].push({ digit: r, score: combinedScore, meanDelta, darkRatio });
@@ -557,23 +672,31 @@ function evaluateSheet(rgbMat, pts, otherMarkers) {
   const first = (d1_10.digit !== null && d1_01.digit !== null) ? d1_10.digit * 10 + d1_01.digit : null;
   const second = (d2_10.digit !== null && d2_01.digit !== null) ? d2_10.digit * 10 + d2_01.digit : null;
 
-  const errors = [];
-  if (d1_10.err) errors.push("1位(10の位): " + d1_10.err);
-  if (d1_01.err) errors.push("1位(1の位): " + d1_01.err);
-  if (d2_10.err) errors.push("2位(10の位): " + d2_10.err);
-  if (d2_01.err) errors.push("2位(1の位): " + d2_01.err);
+  const errors1 = [];
+  const errors2 = [];
+  if (d1_10.err) errors1.push("1位(10の位): " + d1_10.err);
+  if (d1_01.err) errors1.push("1位(1の位): " + d1_01.err);
+  if (d2_10.err) errors2.push("2位(10の位): " + d2_10.err);
+  if (d2_01.err) errors2.push("2位(1の位): " + d2_01.err);
 
-  if (first !== null && (first < 1 || first > MAX_CANDIDATES)) errors.push(`1位の番号(${first})が範囲外(01〜40)`);
-  if (second !== null && (second < 1 || second > MAX_CANDIDATES)) errors.push(`2位の番号(${second})が範囲外(01〜40)`);
-  if (first !== null && second !== null && first === second) errors.push(`1位と2位が同じ番号(${first})です`);
+  if (first !== null && (first < 1 || first > MAX_CANDIDATES)) errors1.push(`1位の番号(${first})が範囲外(01〜${MAX_CANDIDATES})`);
+  if (second !== null && (second < 1 || second > MAX_CANDIDATES)) errors2.push(`2位の番号(${second})が範囲外(01〜${MAX_CANDIDATES})`);
+  if (first !== null && second !== null && first === second) {
+    errors1.push(`1位と2位が同じ番号(${first})です`);
+    errors2.push(`1位と2位が同じ番号(${second})です`);
+  }
+
+  const allErrors = [...errors1, ...errors2];
 
   return {
     overlapped: false,
     blurry: false,
     first,
     second,
+    err1: errors1.length > 0,
+    err2: errors2.length > 0,
     warpedMat: warped,
-    error: errors.length > 0 ? errors.join(" / ") : null
+    error: allErrors.length > 0 ? allErrors.join(" / ") : null
   };
 }
 
@@ -582,7 +705,6 @@ function judgeDigitByLocalWhite(scores) {
   const top = sorted[0];
   const second = sorted[1];
 
-  // 薄塗り・小さいマークを拾うため閾値をやや緩和（平均輝度差>=9 または 局所暗画素>=16%）
   const hasMark = (top.meanDelta >= 9.0) || (top.darkRatio >= 0.16 && top.score >= 10.0);
   if (!hasMark) {
     return { digit: null, err: `未記入または極薄(差:${Math.round(top.meanDelta)})` };
@@ -608,12 +730,6 @@ function drawQuad(canvas, pts, color, label) {
   ctx.fillStyle = color;
   ctx.font = "bold 26px sans-serif";
   ctx.fillText(label, pts[0].x, pts[0].y - 12);
-}
-
-function matToDataUrl(mat) {
-  const tmpCanvas = document.createElement("canvas");
-  cv.imshow(tmpCanvas, mat);
-  return tmpCanvas.toDataURL("image/jpeg", 0.65);
 }
 
 function openModalById(sheetId) {
@@ -657,6 +773,7 @@ function saveModalVote() {
   if (!f || !s) { alert("1位と2位の両方を選択してください。"); return; }
   if (f === s) { alert("1位と2位に同じ作品は選べません。"); return; }
   const id = currentEditingSheet.sheetId;
+  lastOverlayCache[id] = { first: f, second: s, err1: false, err2: false };
   votesDB[id] = {
     sheetId: id,
     first: f,
@@ -671,6 +788,7 @@ function saveModalVote() {
 function deleteVote(sheetId) {
   if (confirm(`Sheet ID: ${sheetId} のデータを削除しますか？（削除すると再スキャン可能になります）`)) {
     delete votesDB[sheetId];
+    delete lastOverlayCache[sheetId];
     saveDB();
   }
 }
